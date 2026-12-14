@@ -73,5 +73,5 @@ crew. Every Dawnlight Rob Rush feature hangs off one of those beats.
 6. Park the test checklist results back into `LOOT_KEYWORDS`/preset defaults
    — that's the v2.1 tuning pass.
 
-All of the above passed in the mock-REAL harness (207 registered features,
+All of the above passed in the mock-REAL harness (211 registered features,
 hub end-to-end load verified); live-client confirmation is the one remaining step.

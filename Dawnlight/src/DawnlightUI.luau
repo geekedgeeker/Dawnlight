@@ -59,6 +59,19 @@ local function dimOf(color)
     return color:Lerp(Color3.fromRGB(10, 10, 16), 0.55)
 end
 
+local TAB_ICONS = {
+    Player = "PL", Visuals = "VI", ["Loot & World"] = "LO", World = "WO",
+    Misc = "MI", Config = "CO", Plugins = "PU", Dawnlight = "DA"
+}
+local function tabIcon(name)
+    return (TAB_ICONS[name] or "•") .. " "
+end
+
+local function immHovered(x, y, w, h)
+    local m = mousePosOf(UserInputService)
+    return m.X >= x and m.X < x + w and m.Y >= y and m.Y < y + h
+end
+
 --------------------------------------------------------------------------------
 -- Instance
 --------------------------------------------------------------------------------
@@ -92,6 +105,9 @@ function DawnlightUI.new(opts)
     self.SearchQuery = "" -- filters controls in Drop/ImGui backends
     self.MotionEnabled = true -- false = Reduce Motion (static watermark, no particles)
     self.ShowBinds = false -- keybind list panel (bottom-left)
+    self.SplashEnabled = opts.SplashEnabled ~= false
+    self._splashBorn = tick()
+    self._splashDone = false
 
     self._drawings = {}
     self._notifications = {}
@@ -132,6 +148,10 @@ function DawnlightUI:_initDrawings()
     trySet(D.Title, "Center", true)
     trySet(D.Title, "Outline", true)
     trySet(D.Title, "Size", 20)
+    D.Beta = self:_nd("Text")
+    trySet(D.Beta, "Center", false)
+    trySet(D.Beta, "Outline", true)
+    trySet(D.Beta, "Size", 12)
     D.Horizon = {}
     for i = 1, 3 do
         D.Horizon[i] = self:_nd("Square")
@@ -299,7 +319,7 @@ function DawnlightUI:_startLoop()
             if self._destroyed then return end
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 local imm = self._imm
-                if imm then imm.Drag = nil imm.DragPanel = nil imm.WinDrag = nil end
+                if imm then imm.Drag = nil imm.DragPanel = nil imm.WinDrag = nil imm.WinResize = nil end
             end
         end)
     end
@@ -360,6 +380,14 @@ function DawnlightUI:_updateSignature()
         trySet(D.Title, "Color", accent)
         trySet(D.Title, "Transparency", pulse)
         trySet(D.Title, "Visible", true)
+        if D.Beta then
+            local tw = #self.Title * 11
+            trySet(D.Beta, "Text", "BETA")
+            trySet(D.Beta, "Position", Vector2.new(cx + tw / 2 + 10, 14))
+            trySet(D.Beta, "Color", accent2)
+            trySet(D.Beta, "Transparency", pulse)
+            trySet(D.Beta, "Visible", true)
+        end
 
         local segW, y = 110, 38
         for i = 1, 3 do
@@ -411,6 +439,7 @@ function DawnlightUI:_updateSignature()
         end
     else
         trySet(D.Title, "Visible", false)
+        if D.Beta then trySet(D.Beta, "Visible", false) end
         trySet(D.SunCore, "Visible", false)
         for _, o in ipairs(D.Horizon) do trySet(o, "Visible", false) end
         for _, o in ipairs(D.SunLines) do trySet(o, "Visible", false) end
@@ -423,6 +452,7 @@ function DawnlightUI:_updateSignature()
     self:_updateNotifications(vp, theme)
     self:_updateParticles(vp, theme)
     self:_updateBindPanel(vp, theme)
+    self:_updateSplash(vp, theme)
     if self.Backend == "Drop" or self.Backend == "ImGui" then
         if self.Built and self._imm and self._imm.Visible then
             self:_drawImmediate(vp)
@@ -716,9 +746,11 @@ function DawnlightUI:_initImmediatePools()
         Scroll = {},
         Collapsed = {},
         PanelPos = {},
+        PanelBorn = {},
         DropOpen = nil,
         ActiveTab = nil,
         WinPos = { x = 150, y = 120 },
+        WinSize = { w = 660, h = 460 },
         InputFocus = nil,
         OpenDrop = nil,
         OpenColor = nil
@@ -837,10 +869,15 @@ function DawnlightUI:_immMouseMove()
     end
     if imm.WinDrag then
         local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
-        local w = math.min(660, vp and vp.X - 20 or 660)
-        local h = math.min(460, vp and vp.Y - 20 or 460)
+        local w = imm.WinSize.w
+        local h = imm.WinSize.h
         imm.WinPos.x = math.clamp(m.X - imm.WinDrag.OffX, 0, math.max((vp and vp.X or w) - w, 0))
         imm.WinPos.y = math.clamp(m.Y - imm.WinDrag.OffY, 0, math.max((vp and vp.Y or h) - h, 0))
+    end
+    if imm.WinResize then
+        local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
+        imm.WinSize.w = math.clamp(m.X + imm.WinResize.OffX - imm.WinPos.x, 480, math.max((vp and vp.X or 660) - 20, 480))
+        imm.WinSize.h = math.clamp(m.Y + imm.WinResize.OffY - imm.WinPos.y, 320, math.max((vp and vp.Y or 460) - 20, 320))
     end
     local d = imm.Drag
     if d then
@@ -876,6 +913,7 @@ function DawnlightUI:_drawControl(x, y, w, spec, skipDraw)
 
     if spec.Kind == "Toggle" then
         if not skipDraw then
+            if immHovered(x, y, w, 26) then self:_immRect(x, y, w, 26, accent, 0.14, true) end
             local on = value == true
             self:_immRect(x + 2, y + 7, 12, 12, on and accent or dim, 1, on, 1)
             if on then self:_immRect(x + 5, y + 10, 6, 6, Color3.fromRGB(10, 10, 16), 1, true) end
@@ -909,6 +947,7 @@ function DawnlightUI:_drawControl(x, y, w, spec, skipDraw)
     elseif spec.Kind == "Dropdown" then
         local h = 28
         if not skipDraw then
+            if immHovered(x, y, w, 26) then self:_immRect(x, y, w, 26, accent, 0.14, true) end
             self:_immText(spec.Label, x, y + 6, textCol, 13, false)
             self:_immText(tostring(value or spec.Default) .. " v", x + w - 6, y + 6, accent2, 13, true)
             self:_immRegion(x, y, w, 26, function()
@@ -962,6 +1001,7 @@ function DawnlightUI:_drawControl(x, y, w, spec, skipDraw)
         return h
     elseif spec.Kind == "Button" then
         if not skipDraw then
+            if immHovered(x, y + 2, w, 24) then self:_immRect(x, y + 2, w, 24, accent, 0.22, true) end
             self:_immRect(x, y + 2, w, 24, dimOf(accent), 0.35, true)
             self:_immRect(x, y + 2, w, 24, accent, 0.9, false, 1)
             self:_immText(spec.Label, x + w / 2, y + 7, accent, 13, true)
@@ -1052,15 +1092,33 @@ function DawnlightUI:_drawDropLayout(vp)
     end
     local totalW = #tabs * (tabW + gap) - gap
     local startX = (vp.X - totalW) / 2
+    -- Dawnlight logo mark left of the bar (rotating sun diamond).
+    do
+        local lc = Vector2.new(startX - 34, barY + 14)
+        local la = self.MotionEnabled and tick() * 0.7 or 0.7
+        local lpts = {}
+        for i = 1, 4 do
+            local a = la + (i - 1) * math.pi / 2
+            lpts[i] = lc + Vector2.new(math.cos(a) * 9, math.sin(a) * 9)
+        end
+        for i = 1, 4 do
+            self:_immLine(lpts[i].X, lpts[i].Y, lpts[i % 4 + 1].X, lpts[i % 4 + 1].Y, accent, 1, 0.95)
+        end
+    end
     for i, tab in ipairs(tabs) do
         local x = startX + (i - 1) * (tabW + gap)
         local active = self._imm.DropOpen == tab.Name
         self:_immRect(x, barY, tabW, 28, active and accent or panel, active and 1 or 0.82, true)
         self:_immLine(x, barY + 28, x + tabW, barY + 28, accent, 1, active and 1 or 0.5)
-        self:_immText(tab.Name, x + tabW / 2, barY + 7, active and Color3.fromRGB(10, 10, 16) or theme.Text, 13, true)
+        self:_immText(tabIcon(tab.Name) .. tab.Name, x + tabW / 2, barY + 7, active and Color3.fromRGB(10, 10, 16) or theme.Text, 13, true)
         local tabName = tab.Name
         self:_immRegion(x, barY, tabW, 28, function()
-            if self._imm.DropOpen == tabName then self._imm.DropOpen = nil else self._imm.DropOpen = tabName end
+            if self._imm.DropOpen == tabName then
+                self._imm.DropOpen = nil
+            else
+                self._imm.DropOpen = tabName
+                self._imm.PanelBorn[tabName] = tick()
+            end
         end)
     end
 
@@ -1077,9 +1135,19 @@ function DawnlightUI:_drawDropLayout(vp)
     pos.x = math.clamp(pos.x, 0, math.max(vp.X - pw, 0))
     pos.y = math.clamp(pos.y, 70, math.max(vp.Y - ph, 70))
 
-    self:_immRect(pos.x, pos.y, pw, ph, panel, 0.86, true)
+    -- Panel open animation: ease height from the bar over 0.22s.
+    local born = self._imm.PanelBorn[openName]
+    if not born then
+        born = tick()
+        self._imm.PanelBorn[openName] = born
+    end
+    local openT = self.MotionEnabled and math.clamp((tick() - born) / 0.22, 0, 1) or 1
+    local openEase = 1 - (1 - openT) * (1 - openT)
+    local phEff = math.max(ph * openEase, 28)
+
+    self:_immRect(pos.x, pos.y, pw, phEff, panel, 0.86, true)
     self:_immRect(pos.x, pos.y, pw, 3, accent, 1, true)
-    self:_immRect(pos.x, pos.y, pw, ph, accent2, 0.7, false, 1)
+    self:_immRect(pos.x, pos.y, pw, phEff, accent2, 0.7, false, 1)
     self:_immText(openName, pos.x + 12, pos.y + 7, accent, 14, false)
     -- Drag region first (added first = checked last), chevron region after wins.
     self:_immRegion(pos.x, pos.y, pw - 36, 28, function(mx, my)
@@ -1093,7 +1161,7 @@ function DawnlightUI:_drawDropLayout(vp)
     end)
 
     if not panelCollapsed then
-        local content = { x = pos.x + 10, y = pos.y + 36, w = pw - 20, h = ph - 48 }
+        local content = { x = pos.x + 10, y = pos.y + 36, w = pw - 20, h = math.max(phEff - 48, 10) }
         self._immClip = content
         local total = self:_drawSections(tab, content.x, content.y, content.w, content.h)
         self._immClip = nil
@@ -1113,8 +1181,8 @@ function DawnlightUI:_drawImGuiLayout(vp)
     local theme = self.Theme or FALLBACK_THEME
     local accent, accent2, panel = theme.Accent, theme.Accent2, theme.Panel
     local imm = self._imm
-    local W = math.min(660, vp.X - 20)
-    local H = math.min(460, vp.Y - 20)
+    local W = math.clamp(self._imm.WinSize.w, 480, math.max(vp.X - 20, 480))
+    local H = math.clamp(self._imm.WinSize.h, 320, math.max(vp.Y - 20, 320))
     local pos = imm.WinPos
     pos.x = math.clamp(pos.x, 0, math.max(vp.X - W, 0))
     pos.y = math.clamp(pos.y, 0, math.max(vp.Y - H, 0))
@@ -1126,7 +1194,27 @@ function DawnlightUI:_drawImGuiLayout(vp)
     for i = 1, 3 do
         self:_immRect(pos.x + (i - 1) * (W / 3), pos.y + 30, W / 3 - 3, 2, accent:Lerp(accent2, (i - 1) / 2), 1, true)
     end
-    self:_immText(self.Title .. " — ImGui", pos.x + 12, pos.y + 8, accent, 14, false)
+    -- Logo diamond in the title bar.
+    do
+        local lc = Vector2.new(pos.x + 17, pos.y + 16)
+        local la = self.MotionEnabled and tick() * 0.7 or 0.7
+        local lpts = {}
+        for i = 1, 4 do
+            local a = la + (i - 1) * math.pi / 2
+            lpts[i] = lc + Vector2.new(math.cos(a) * 7, math.sin(a) * 7)
+        end
+        for i = 1, 4 do
+            self:_immLine(lpts[i].X, lpts[i].Y, lpts[i % 4 + 1].X, lpts[i % 4 + 1].Y, accent, 1, 0.95)
+        end
+    end
+    self:_immText(self.Title .. " — ImGui", pos.x + 32, pos.y + 8, accent, 14, false)
+    -- Resize grip (bottom-right corner shards).
+    local gripX, gripY = pos.x + W - 18, pos.y + H - 18
+    self:_immLine(gripX, gripY + 14, gripX + 14, gripY, accent, 1, 0.85)
+    self:_immLine(gripX + 6, gripY + 14, gripX + 14, gripY + 6, accent, 1, 0.6)
+    self:_immRegion(gripX - 4, gripY - 4, 24, 24, function(mx, my)
+        self._imm.WinResize = { OffX = pos.x + W - mx, OffY = pos.y + H - my }
+    end)
     self:_immRegion(pos.x, pos.y, W - 40, 32, function(mx, my)
         self._imm.WinDrag = { OffX = mx - pos.x, OffY = my - pos.y }
     end)
@@ -1146,7 +1234,7 @@ function DawnlightUI:_drawImGuiLayout(vp)
             self:_immRect(pos.x + 8, ty, 144, 30, dimOf(accent), 0.5, true)
             self:_immRect(pos.x + 8, ty, 3, 30, accent, 1, true)
         end
-        self:_immText(tab.Name, pos.x + 20, ty + 8, active and accent or dimOf(theme.Text), 13, false)
+        self:_immText(tabIcon(tab.Name) .. tab.Name, pos.x + 20, ty + 8, active and accent or dimOf(theme.Text), 13, false)
         local tabName = tab.Name
         self:_immRegion(pos.x + 8, ty, 144, 30, function() self._imm.ActiveTab = tabName end)
     end
@@ -1234,6 +1322,137 @@ function DawnlightUI:_updateBindPanel(vp, theme)
             trySet(line, "Visible", false)
         end
     end
+end
+
+-- Boot splash (Dawnlight Beta branding): full-screen shade, rising sun
+-- diamond, DAWNLIGHT wordmark + BETA badge, segmented progress bar.
+-- ~2.4s, eased in/out; created lazily, hidden forever after finishing.
+function DawnlightUI:_updateSplash(vp, theme)
+    if not self.SplashEnabled or self._splashDone then
+        if self._splash and not self._splashDone then
+            for _, o in pairs(self._splash) do
+                if type(o) == "table" and o.Remove == nil then
+                    for _, oo in ipairs(o) do trySet(oo, "Visible", false) end
+                else
+                    trySet(o, "Visible", false)
+                end
+            end
+            self._splashDone = true
+        end
+        return
+    end
+    local DUR = 2.4
+    local age = tick() - self._splashBorn
+    if age >= DUR then
+        self._splashDone = true
+        if self._splash then
+            for _, o in pairs(self._splash) do
+                if type(o) == "table" and o.Remove == nil then
+                    for _, oo in ipairs(o) do trySet(oo, "Visible", false) end
+                else
+                    trySet(o, "Visible", false)
+                end
+            end
+        end
+        return
+    end
+    if not self._splash then
+        local S = {
+            Bg = self:_nd("Square"),
+            Title = self:_nd("Text"),
+            BetaBadge = self:_nd("Square"),
+            BetaText = self:_nd("Text"),
+            Sub = self:_nd("Text"),
+            BarBg = self:_nd("Square"),
+            BarFill = self:_nd("Square"),
+            Diamond = {},
+            Rays = {}
+        }
+        trySet(S.Bg, "Filled", true)
+        trySet(S.Bg, "Color", Color3.fromRGB(8, 8, 14))
+        trySet(S.Title, "Center", true)
+        trySet(S.Title, "Outline", true)
+        trySet(S.Title, "Size", 34)
+        trySet(S.BetaText, "Center", true)
+        trySet(S.BetaText, "Outline", true)
+        trySet(S.BetaText, "Size", 13)
+        trySet(S.Sub, "Center", true)
+        trySet(S.Sub, "Size", 13)
+        trySet(S.BarBg, "Filled", true)
+        trySet(S.BarFill, "Filled", true)
+        trySet(S.BetaBadge, "Filled", false)
+        for i = 1, 4 do
+            S.Diamond[i] = self:_nd("Line")
+            S.Rays[i] = self:_nd("Line")
+        end
+        self._splash = S
+    end
+    local S = self._splash
+    local prog = math.clamp(age / DUR, 0, 1)
+    local fadeIn = math.clamp(age / 0.35, 0, 1)
+    local fadeOut = math.clamp((DUR - age) / 0.5, 0, 1)
+    local alpha = math.min(fadeIn, fadeOut)
+    local cx, cy = vp.X / 2, vp.Y / 2 - 30
+    local easeT = self.MotionEnabled and math.clamp(age / 0.6, 0, 1) or 1
+    local ease = 1 - (1 - easeT) * (1 - easeT)
+    local scale = 0.55 + 0.45 * ease
+    local version = (self._core and self._core.Version) or "0.3.0-beta"
+
+    trySet(S.Bg, "Position", Vector2.new(0, 0))
+    trySet(S.Bg, "Size", vp)
+    trySet(S.Bg, "Transparency", alpha * 0.94)
+    trySet(S.Bg, "Visible", true)
+
+    local center = Vector2.new(cx, cy - 46)
+    local R = 26 * scale
+    local baseA = self.MotionEnabled and tick() * 0.8 or 0.8
+    local pts = {}
+    for i = 1, 4 do
+        local a = baseA + (i - 1) * math.pi / 2
+        pts[i] = center + Vector2.new(math.cos(a) * R, math.sin(a) * R)
+    end
+    for i = 1, 4 do
+        setLine(S.Diamond[i], pts[i], pts[i % 4 + 1], theme.Accent, 2, alpha)
+        local ra = baseA + (i - 1) * math.pi / 2 + math.pi / 4
+        local dir = Vector2.new(math.cos(ra), math.sin(ra))
+        setLine(S.Rays[i], center + dir * (R + 6), center + dir * (R + 18), theme.Accent2, 1, alpha * 0.8)
+    end
+
+    trySet(S.Title, "Text", "DAWNLIGHT")
+    trySet(S.Title, "Position", Vector2.new(cx, cy))
+    trySet(S.Title, "Color", theme.Accent)
+    trySet(S.Title, "Transparency", alpha)
+    trySet(S.Title, "Visible", true)
+
+    local badgeX, badgeY = cx + 118 * scale, cy + 4
+    trySet(S.BetaBadge, "Position", Vector2.new(badgeX, badgeY))
+    trySet(S.BetaBadge, "Size", Vector2.new(58, 20))
+    trySet(S.BetaBadge, "Color", theme.Accent2)
+    trySet(S.BetaBadge, "Transparency", alpha)
+    trySet(S.BetaBadge, "Visible", true)
+    trySet(S.BetaText, "Text", "BETA")
+    trySet(S.BetaText, "Position", Vector2.new(badgeX + 29, badgeY + 3))
+    trySet(S.BetaText, "Color", theme.Accent2)
+    trySet(S.BetaText, "Transparency", alpha)
+    trySet(S.BetaText, "Visible", true)
+
+    trySet(S.Sub, "Text", "v" .. version .. "  —  a light in the darkness")
+    trySet(S.Sub, "Position", Vector2.new(cx, cy + 42))
+    trySet(S.Sub, "Color", theme.Text)
+    trySet(S.Sub, "Transparency", alpha * 0.8)
+    trySet(S.Sub, "Visible", true)
+
+    local barW = 300
+    trySet(S.BarBg, "Position", Vector2.new(cx - barW / 2, cy + 72))
+    trySet(S.BarBg, "Size", Vector2.new(barW, 6))
+    trySet(S.BarBg, "Color", dimOf(theme.Text))
+    trySet(S.BarBg, "Transparency", alpha * 0.7)
+    trySet(S.BarBg, "Visible", true)
+    trySet(S.BarFill, "Position", Vector2.new(cx - barW / 2, cy + 72))
+    trySet(S.BarFill, "Size", Vector2.new(barW * prog, 6))
+    trySet(S.BarFill, "Color", theme.Accent)
+    trySet(S.BarFill, "Transparency", alpha)
+    trySet(S.BarFill, "Visible", true)
 end
 
 function DawnlightUI:Notify(title, msg, duration)
@@ -1522,6 +1741,13 @@ function DawnlightUI:SetPlayerListVisible(visible) self.PlayerListVisible = visi
 function DawnlightUI:SetServerInfoVisible(visible) self.ServerInfoVisible = visible == true end
 function DawnlightUI:SetWatermarkVisible(visible) self.WatermarkVisible = visible == true end
 function DawnlightUI:SetMotionEnabled(enabled) self.MotionEnabled = enabled == true end
+function DawnlightUI:SetSplashEnabled(enabled)
+    self.SplashEnabled = enabled == true
+    if self.SplashEnabled then
+        self._splashBorn = tick()
+        self._splashDone = false
+    end
+end
 function DawnlightUI:SetShowBinds(visible) self.ShowBinds = visible == true end
 function DawnlightUI:SetSearchQuery(query) self.SearchQuery = tostring(query or "") end
 

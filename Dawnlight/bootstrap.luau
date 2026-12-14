@@ -5,4 +5,4 @@
   Repo: https://github.com/geekedgeeker/Dawnlight
 ]]
 
-loadstring(game:HttpGet("https://raw.githubusercontent.com/geekedgeeker/Dawnlight/main/hub.luau"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/geekedgeeker/Dawnlight/main/Dawnlight/hub.luau"))()

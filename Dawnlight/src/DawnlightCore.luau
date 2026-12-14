@@ -19,7 +19,7 @@ local LocalPlayer = Players.LocalPlayer
 
 local Core = {
     Name = "Dawnlight",
-    Version = "0.1.0",
+    Version = "0.3.0-beta",
     _features = {},
     _featureCount = 0
 }

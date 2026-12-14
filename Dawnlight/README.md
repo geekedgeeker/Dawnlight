@@ -28,7 +28,7 @@ Server-hop keeps Dawnlight loaded automatically (`queue_on_teleport`).
 
 | Lib | File | What it is |
 |---|---|---|
-| **UI Lib** | `src/DawnlightUI.luau` (1,597 lines) | Three switchable backends - Standard (REAL ImGui), Drop (draggable collapsible panels), ImGui (Iris-style sidebar window, immediate-mode). Sharp "Horizon Shards" signature layer: sun-diamond watermark, screen corner brackets, shard notifications, live Visuals Preview, player list, server info, background FX particles, control search, keybind list, Reduce Motion. |
+| **UI Lib** | `src/DawnlightUI.luau` (1,823 lines) | Three switchable backends - Standard (REAL ImGui), Drop (draggable collapsible panels), ImGui (Iris-style sidebar window, immediate-mode). Sharp "Horizon Shards" signature layer: sun-diamond watermark, screen corner brackets, shard notifications, live Visuals Preview, player list, server info, background FX particles, control search, keybind list, Reduce Motion. |
 | **ESP Lib** | `src/DawnlightESP.luau` (3,044 lines) | Drawing ESP with **10 variants of every type** (box/tracer/health/nameplate/skeleton/chams), Galaxy + Wireframe exclusives, RBXID tags, Solar Reticle, Edge Arrows, **Radar**, role ESP, object/model ESP (Full/Corner/Wireframe), flapping **Wings** (Angel/Dragon/Tech/Phoenix), Aura Glow discs, engine-level **Material chams**. |
 | **Plugins Lib** | `src/DawnlightPlugins.luau` | Register mini-scripts that inject their own UI tab sections + lifecycle. Drop `.luau` files in `Plugins/` and they load automatically. |
 | **Asset Lib** | `src/DawnlightAssets.luau` | Searchable registry (skyboxes, emotes, animations, models, skins, world, audio, decals) with bulk JSON import and apply helpers. |
@@ -58,11 +58,11 @@ Roadmap ledger (shipped vs planned toward the 777 target): `FEATURES.md`.
 
 ## Status & verification
 
-7,034 lines of Luau. The full stack (libs → Rob Rush → ESP start → UI build →
+7,273 lines of Luau. The full stack (libs → Rob Rush → ESP start → UI build →
 every ESP variant sweep → loot scan/auto-loot → config round-trip → webhook →
 anti-AFK → server hop → Drop/ImGui backend clicks and window drag) has been
 executed end-to-end in a mock REAL/Roblox harness: **all checks pass**, and
-the runtime feature registry reports **207 registered features** at load
+the runtime feature registry reports **211 registered features** at load
 (the hub prints the exact count via `Core:FeatureReport()`).
 
 Not yet verified in a live client — first launch checklist is in

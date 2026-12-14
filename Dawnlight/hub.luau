@@ -14,7 +14,8 @@
 
 local BASE = "Dawnlight"
 
-local REMOTE_BASE = "https://raw.githubusercontent.com/geekedgeeker/Dawnlight/main/"
+-- NOTE: the published repo nests this folder under Dawnlight/ at its root.
+local REMOTE_BASE = "https://raw.githubusercontent.com/geekedgeeker/Dawnlight/main/Dawnlight/"
 
 local function loadLib(path)
     -- NOTE: never pass REAL globals (loadfile etc) directly to pcall —
@@ -74,7 +75,7 @@ local ctx = {
     Core = Core,
     Plugins = Plugins,
     Assets = Assets,
-    ReloadSource = 'local f = nil pcall(function() f = loadfile("Dawnlight/hub.luau") end) if f then f() else loadstring(game:HttpGet("https://raw.githubusercontent.com/geekedgeeker/Dawnlight/main/hub.luau"))() end'
+    ReloadSource = 'local f = nil pcall(function() f = loadfile("Dawnlight/hub.luau") end) if f then f() else loadstring(game:HttpGet("https://raw.githubusercontent.com/geekedgeeker/Dawnlight/main/Dawnlight/hub.luau"))() end'
 }
 
 -- Theme picker lives on its own tab (hub-level, not per-game).
@@ -99,6 +100,9 @@ end)
 themeSec:AddToggle("UI.ShowBinds", "Show Keybind List", false, function(v)
     ui:SetShowBinds(v)
 end)
+themeSec:AddToggle("UI.Splash", "Boot Splash", true, function(v)
+    ui:SetSplashEnabled(v)
+end)
 
 -- Assets (bulk JSON catalogs in Dawnlight/Assets/*.json if present).
 if Assets and Assets.LoadFolderFiles then
@@ -120,6 +124,15 @@ end
 if RobRush and RobRush.Init then
     RobRush:Init(ctx)
 end
+
+local betaSec = ui:Tab("Dawnlight"):Section("Beta")
+betaSec:AddText("Dawnlight Beta v0.3.0 — UI + ESP + Plugins + Assets")
+betaSec:AddText("Rob Rush live. More games on the roadmap (FEATURES.md).")
+betaSec:AddButton("Print Feature Report", function()
+    local ok, report = pcall(function() return Core:FeatureReport() end)
+    if ok and report then Core:ConsolePrint(report) end
+    ui:Notify("DAWNLIGHT BETA", Core:FeatureCount() .. " features registered")
+end)
 
 ESP:AddHook("PlayerAdded", function(player)
     ui:Notify("DAWNLIGHT", "Player joined: " .. tostring(player.Name))

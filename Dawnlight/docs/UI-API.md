@@ -33,6 +33,12 @@ Sharp, non-rounded "Horizon Shards" identity drawn with REAL Drawing objects:
 - **Background FX**: Rain, Snow, Fireflies, Galaxy, Matrix, Lava, Water
   particle fields (`ui:SetBackgroundFX(mode)`).
 
+- **Boot splash** (Beta branding): full-screen shade with rising sun-diamond,
+  DAWNLIGHT wordmark + BETA badge and progress bar (~2.4s, eased), plus a
+  permanent BETA tag beside the watermark title. Toggle: `ui:SetSplashEnabled`.
+- **Tab icons** (PL/VI/LO/WO/MI/CO/PU/DA), hover highlighting on controls,
+  animated Drop panel opening, and a **resizable ImGui window** (corner grip).
+
 Visibility toggles: `ui:SetWatermarkVisible/SetPreviewVisible/
 SetPlayerListVisible/SetServerInfoVisible(bool)`.
 

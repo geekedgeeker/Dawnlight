@@ -4,7 +4,7 @@ Honest counting, two lenses:
 
 1. **Registered features (runtime)** — every UI control and module feature
    registers itself in `Core` at load. The hub prints the exact number
-   (`Core:FeatureReport()`). Verified in the mock-REAL harness: **207** on a hub load.
+   (`Core:FeatureReport()`). Verified in the mock-REAL harness: **211** on a hub load.
 2. **Variant matrix** — every selectable ESP variant below is a distinct
    render path in the ESP Lib.
 
@@ -61,8 +61,8 @@ feature registry).
 
 | Milestone | Adds | Running target |
 |---|---|---|
-| Shipped today (registered) | — | 207 |
-| Rob Rush v2.5 (route recorder, safe-timer HUD, crew ESP presets, silent-aim refinements) | +43 | 250 |
+| Shipped today (registered) | — | 211 |
+| Rob Rush v2.5 (route recorder, safe-timer HUD, crew ESP presets, silent-aim refinements) | +39 | 250 |
 | Dropzone module | +90 | 340 |
 | Rivals module | +110 | 450 |
 | Voxel Wars module | +80 | 530 |
