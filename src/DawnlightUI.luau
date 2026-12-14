@@ -25,104 +25,86 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ]]
 local createPointerRouter = (function()
--- One capture owner for all draggable UI. No polling mouse-button state or
--- yielding inside a GUI signal callback. Positions use viewport coordinates.
+-- Start on the native hit target. Keep capture when the pointer leaves it.
 return function(input, runService, screen, onError)
-    local router = {Regions = {}, Overlays = {}, Connections = {}, Capture = nil, Destroyed = false}
-    local function point()
-        local p = input:GetMouseLocation()
-        return p.X, p.Y
-    end
-    local function inside(frame, x, y)
-        local p, s = frame.AbsolutePosition, frame.AbsoluteSize
-        return x >= p.X and y >= p.Y and x <= p.X + s.X and y <= p.Y + s.Y
-    end
-    local function visible(frame, x, y, clip)
-        local current = frame
-        while current and current ~= screen do
-            if current:IsA("GuiObject") then
-                if not current.Visible then return false end
-                if clip and current.ClipsDescendants and not inside(current, x, y) then return false end
-            end
-            current = current.Parent
-        end
-        return current == screen and screen.Enabled
-    end
+    local router = {Connections = {}, Destroyed = false}
     local function invoke(fn, ...)
         if not fn then return true end
         local ok, result = pcall(fn, ...)
-        if not ok then
-            if onError then onError(result) end
-            return false
-        end
-        return result ~= false
+        if not ok and onError then onError(result) end
+        return ok and result ~= false
     end
     function router:Cancel()
         local active = self.Capture
         self.Capture = nil
-        self.LastX, self.LastY = nil, nil
         if active then invoke(active.Finish) end
-    end
-    function router:Bind(frame, begin, move, finish, priority)
-        local region = {Frame = frame, Begin = begin, Move = move, Finish = finish,
-            Priority = priority or 0, Enabled = true}
-        table.insert(self.Regions, region)
-        if frame.Parent == screen then table.insert(self.Overlays, region) end
-        return region
-    end
-    function router:Begin(x, y)
-        if self.Destroyed then return end
-        self:Cancel()
-        local candidates = {}
-        local regions = self.Menu and not self.Menu.Visible and self.Overlays or self.Regions
-        for _, region in ipairs(regions) do
-            if region.Enabled and inside(region.Frame, x, y) and visible(region.Frame, x, y, true) then
-                table.insert(candidates, region)
-            end
-        end
-        table.sort(candidates, function(a, b) return a.Priority > b.Priority end)
-        for _, region in ipairs(candidates) do
-            if invoke(region.Begin, x, y) then
-                if region.Move and not self.Destroyed then
-                    self.Capture = region
-                    self:Move(x, y)
-                end
-                return
-            end
-        end
     end
     function router:Move(x, y)
         local active = self.Capture
-        if not active then return end
-        if not active.Enabled or not visible(active.Frame, x, y, false) then self:Cancel() return end
-        if x == self.LastX and y == self.LastY then return end
-        self.LastX, self.LastY = x, y
+        if not active or (active.X == x and active.Y == y) then return end
+        if not screen.Enabled or not active.Frame.Parent then self:Cancel() return end
+        active.X, active.Y = x, y
         if not invoke(active.Move, x, y) then self:Cancel() end
+    end
+    function router:Drag(frame, begin, move, finish)
+        local function start(x, y, touch)
+            if self.Destroyed or self.Capture or not screen.Enabled then return end
+            if not invoke(begin, x, y) then return end
+            self.Capture = {Frame = frame, Move = move, Finish = finish, Touch = touch}
+            self:Move(x, y)
+        end
+        frame.Active = true
+        frame.InputBegan:Connect(function(event)
+            local kind = event.UserInputType
+            if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch then return end
+            local p = event.Position or input:GetMouseLocation()
+            start(p.X, p.Y, kind == Enum.UserInputType.Touch and event or nil)
+        end)
+        if frame:IsA("TextButton") then
+            frame.MouseButton1Down:Connect(function(x, y) start(x, y) end)
+            frame.MouseMoved:Connect(function(x, y)
+                local active = self.Capture
+                if active and active.Frame == frame and not active.Touch then self:Move(x, y) end
+            end)
+            frame.MouseButton1Up:Connect(function()
+                local active = self.Capture
+                if active and active.Frame == frame and not active.Touch then self:Cancel() end
+            end)
+        end
     end
     local function connect(signal, fn)
         table.insert(router.Connections, signal:Connect(fn))
     end
-    connect(input.InputBegan, function(event)
-        if event.UserInputType == Enum.UserInputType.MouseButton1 then router:Begin(point()) end
+    connect(input.InputChanged, function(event)
+        local active = router.Capture
+        if not active then return end
+        if event == active.Touch or (not active.Touch and event.UserInputType == Enum.UserInputType.MouseMovement) then
+            local p = event.Position
+            if p then
+                active.EventDriven = true
+                router:Move(p.X, p.Y)
+            end
+        end
     end)
     connect(input.InputEnded, function(event)
-        if event.UserInputType == Enum.UserInputType.MouseButton1 then router:Cancel() end
+        local active = router.Capture
+        if active and (event == active.Touch or (not active.Touch and event.UserInputType == Enum.UserInputType.MouseButton1)) then
+            router:Cancel()
+        end
     end)
-    -- GetMouseLocation remains authoritative if the executor drops InputChanged.
     connect(runService.RenderStepped, function()
-        if router.Capture then router:Move(point()) end
+        local active = router.Capture
+        if active and not active.Touch and not active.EventDriven then
+            local p = input:GetMouseLocation()
+            router:Move(p.X, p.Y)
+        end
     end)
-    pcall(function()
-        connect(input.WindowFocusReleased, function() router:Cancel() end)
-    end)
+    pcall(function() connect(input.WindowFocusReleased, function() router:Cancel() end) end)
     function router:Destroy()
-        self:Cancel()
         self.Destroyed = true
+        self:Cancel()
         for _, connection in ipairs(self.Connections) do connection:Disconnect() end
         self.Connections = {}
-        self.Regions = {}
-        self.Overlays = {}
-        self.Menu = nil
     end
     return router
 end
@@ -302,12 +284,11 @@ function Library:CreateLabel(Properties, IsHud)
     return Library:Create(_Instance, Properties);
 end;
 
-function Library:MakeDraggable(Instance, Cutoff)
+function Library:MakeDraggable(Instance, Cutoff, handle)
     Instance.Active = true;
     local offset
-    Library.Pointer:Bind(Instance, function(x, y)
-        if y - Instance.AbsolutePosition.Y > (Cutoff or 40) then return false end
-        if Library:MouseIsOverOpenedFrame() then return false end
+    Library.Pointer:Drag(handle or Instance, function(x, y)
+        if not handle and y - Instance.AbsolutePosition.Y > (Cutoff or 40) then return false end
         offset = Vector2.new(x, y) - Instance.AbsolutePosition
         return true
     end, function(x, y)
@@ -318,7 +299,7 @@ function Library:MakeDraggable(Instance, Cutoff)
         local py = math.clamp(y - offset.Y, 0, math.max(viewport.Y - size.Y, 0))
         Instance.AnchorPoint = Vector2.new(0, 0)
         Instance.Position = UDim2.fromOffset(px, py)
-    end, nil, 1)
+    end)
 end;
 
 function Library:AddToolTip(InfoStr, HoverInstance)
@@ -1031,13 +1012,13 @@ do
         end;
 
         local function bindChannel(frame, apply)
-            Library.Pointer:Bind(frame, nil, function(x, y)
+            Library.Pointer:Drag(frame, nil, function(x, y)
                 local pos, size = frame.AbsolutePosition, frame.AbsoluteSize
                 local u = math.clamp((x - pos.X) / math.max(size.X, 1), 0, 1)
                 local v = math.clamp((y - pos.Y) / math.max(size.Y, 1), 0, 1)
                 apply(u, v)
                 ColorPicker:Display()
-            end, function() Library:AttemptSave() end, 200)
+            end, function() Library:AttemptSave() end)
         end
         bindChannel(SatVibMap, function(u, v) ColorPicker.Sat, ColorPicker.Vib = u, 1 - v end)
         bindChannel(HueSelectorInner, function(_, v) ColorPicker.Hue = v end)
@@ -1981,7 +1962,8 @@ do
             Parent = ToggleLabel;
         });
 
-        local ToggleRegion = Library:Create('Frame', {
+        local ToggleRegion = Library:Create('TextButton', {
+            Text = ""; AutoButtonColor = false; Active = true;
             BackgroundTransparency = 1;
             Size = UDim2.new(1, 0, 1, 0);
             ZIndex = 8;
@@ -2032,11 +2014,10 @@ do
             Library:UpdateDependencyBoxes();
         end;
 
-        Library.Pointer:Bind(ToggleRegion, function()
-            if Library:MouseIsOverOpenedFrame() then return false end
+        ToggleRegion.Activated:Connect(function()
             Toggle:SetValue(not Toggle.Value)
             Library:AttemptSave()
-        end, nil, nil, 10)
+        end)
 
         if Toggle.Risky then
             Library:RemoveFromRegistry(ToggleLabel)
@@ -2238,14 +2219,17 @@ do
                 end
             end)
         end
-        Library.Pointer:Bind(SliderInner, function()
-            return not Library:MouseIsOverOpenedFrame()
-        end, function(x)
+        local track = Library:Create("TextButton", {
+            Name = "SliderTrack", Text = "", BackgroundTransparency = 1, AutoButtonColor = false,
+            Size = UDim2.new(1, 0, 1, 6), Position = UDim2.fromOffset(0, -3),
+            ZIndex = 10, Parent = SliderInner,
+        })
+        Library.Pointer:Drag(track, nil, function(x)
             local width = math.max(SliderInner.AbsoluteSize.X, 1)
             local offset = math.clamp(x - SliderInner.AbsolutePosition.X, 0, width)
             local value = Slider:GetValueFromXOffset(offset)
             if value ~= Slider.Value then Slider:SetValue(value) end
-        end, function() Library:AttemptSave() end, 10)
+        end, function() Library:AttemptSave() end)
 
         Slider:Display();
         Groupbox:AddBlank(Info.BlankSize or 6);
@@ -3092,8 +3076,11 @@ function Library:CreateWindow(...)
         Parent = ScreenGui;
     });
 
-    Library.Pointer.Menu = Outer
-    Library:MakeDraggable(Outer, 42);
+    local dragHandle = Library:Create("TextButton", {
+        Name = "TitleGrip", Text = "", BackgroundTransparency = 1, AutoButtonColor = false,
+        Size = UDim2.new(1, -271, 0, 42), ZIndex = 39, Parent = Outer,
+    })
+    Library:MakeDraggable(Outer, 42, dragHandle)
 
     local Inner = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
@@ -3111,8 +3098,8 @@ function Library:CreateWindow(...)
     });
 
     local WindowLabel = Library:CreateLabel({
-        Position = UDim2.new(0, 16, 0, 0);
-        Size = UDim2.new(1, -294, 0, 42);
+        Position = UDim2.new(0, 50, 0, 0);
+        Size = UDim2.new(1, -328, 0, 42);
         TextTruncate = Enum.TextTruncate.AtEnd;
         Font = Enum.Font.GothamBold;
         TextSize = 14;
@@ -3367,6 +3354,7 @@ function Library:CreateWindow(...)
         end;
 
         function Tab:ShowTab()
+            Library.Pointer:Cancel()
             Window.ActiveTab = Name;
             Window:SetWindowTitle(Config.Title .. "     /     " .. string.upper(Name))
             for _, Tab in next, Window.Tabs do
@@ -4851,7 +4839,7 @@ function UI:_buildGui()
     local camera = workspace.CurrentCamera
     local viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
     self.Window = lib:CreateWindow({
-        Title = self.Backend == "Atlanta" and "DAWN / LIGHT     +     BETA" or "D A W N L I G H T    ·    BETA",
+        Title = "D A W N L I G H T    /    FIRST LIGHT",
         Atlanta = self.Backend == "Atlanta",
         Sidebar = self.Backend == "Standard",
         Center = not self._windowPosition, AutoShow = false,
@@ -5301,7 +5289,7 @@ function UI:_installWindowTools(index)
         TextColor3 = self.Theme.Text, BackgroundTransparency = 1, ZIndex = 40, Parent = holder,
     })
     self._library:AddToRegistry(expand, {TextColor3 = "FontColor"})
-    pointer:Bind(expand, function()
+    expand.Activated:Connect(function()
         local camera = workspace.CurrentCamera
         if not camera then return end
         if self._restoreBounds then
@@ -5312,7 +5300,7 @@ function UI:_installWindowTools(index)
             holder.Position = UDim2.fromOffset(8, 8)
             holder.Size = UDim2.fromOffset(camera.ViewportSize.X - 16, camera.ViewportSize.Y - 16)
         end
-    end, nil, nil, 100)
+    end)
     local search = self._library:Create("TextBox", {
         Name = "JumpToSection", Text = "", PlaceholderText = "Find section  /  Enter",
         Font = Enum.Font.Gotham, TextSize = 12, ClearTextOnFocus = false,
@@ -5327,8 +5315,6 @@ function UI:_installWindowTools(index)
         Position = UDim2.new(1, -110, 0, 9), Size = UDim2.fromOffset(46, 25),
         Text = "", TextSize = 11, ZIndex = 40, Parent = holder,
     })
-    -- Only consume the header press; native text focus still owns typing.
-    pointer:Bind(search, function() end, nil, nil, 100)
     local results, cursor = {}, 0
     search:GetPropertyChangedSignal("Text"):Connect(function()
         local query = search.Text:lower():match("^%s*(.-)%s*$")
@@ -5351,7 +5337,7 @@ function UI:_installWindowTools(index)
         if #results > 1 then search:CaptureFocus() end
     end)
     local origin, offset
-    pointer:Bind(grip, function(x, y)
+    pointer:Drag(grip, function(x, y)
         self._restoreBounds = nil
         origin = holder.AbsolutePosition
         offset = origin + holder.AbsoluteSize - Vector2.new(x, y)
@@ -5363,8 +5349,8 @@ function UI:_installWindowTools(index)
         local width = math.clamp(x + offset.X - origin.X, math.min(minWidth, available.X), math.max(available.X, 1))
         local height = math.clamp(y + offset.Y - origin.Y, math.min(320, available.Y), math.max(available.Y, 1))
         holder.Size = UDim2.fromOffset(width, height)
-    end, nil, 100)
-    pointer:Bind(close, function() self:Hide() end, nil, nil, 100)
+    end)
+    close.Activated:Connect(function() self:Hide() end)
 end
 
 function UI:_createWatermark()
@@ -5385,11 +5371,17 @@ function UI:_createWatermark()
     }, root)
     local rays = {}
     local function stroke(x, y, w, h, angle)
-        table.insert(rays, make("Frame", {
+        local ray = make("Frame", {
             Position = UDim2.fromOffset(x, y), AnchorPoint = Vector2.new(0.5, 0.5),
             Size = UDim2.fromOffset(w, h), Rotation = angle, BorderSizePixel = 0,
             BackgroundColor3 = self.Theme.Accent, ZIndex = 2,
-        }, root))
+        }, root)
+        table.insert(rays, ray)
+        local header = ray:Clone()
+        header.Position = UDim2.fromOffset(x + 2, y - 5)
+        header.ZIndex = 7
+        header.Parent = self.Window.Holder
+        self._library:AddToRegistry(header, {BackgroundColor3 = "AccentColor"})
     end
     for i = -3, 3 do
         local angle = math.rad(i * 24)

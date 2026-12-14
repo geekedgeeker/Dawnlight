@@ -61,8 +61,12 @@ live screenshot or measured frame-time comparison. Native recovery is attempted
 if GUI creation fails.
 
 Rob Rush's loot discovery is keyword-based. Camera targeting, vehicle movement,
-teleports, automation, and experimental Mouse.Hit spoofing are not verified
-against current game logic. The spoof/snap control is not proven silent aim.
+teleports and automation are not verified against current game logic.
+Beta 0.6 removes the global Mouse.Hit hook implicated in the overflow.
+The reference inventory was searched across 489 files. Design references:
+Cuhl (Sticky Strength, line 2201), Harion (x/y smooth, 7883/7891),
+BloxStrike (smooth pitch/dynamic FOV, 7317/7404), Astral (horizontal/vertical
+prediction, 4483/4492). These are source observations, not live test results.
 
 240 catalog images exist and validate in the inspected Roblox install. Their
 availability in another client version must be checked with ContentProvider.

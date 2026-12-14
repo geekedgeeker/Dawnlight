@@ -4,7 +4,8 @@
 
 The loader uses `game.GameId` (universe) and `game.PlaceId` (place). The
 Rob Rush module loads only for place `134478737307892` or universe `10778875696`.
-Other places receive shared tools. `ctx.Place`, `ctx.Directory`, and `ctx.Session`
+Other places receive shared tools. Four universes also mount a dedicated panel
+in `games/Session.luau`. `ctx.Place`, `ctx.Directory`, and `ctx.Session`
 expose the selected record, lookup service and current measurements.
 
 `games/Directory.luau` contains 47 hand-curated records, including Dropzone,
@@ -19,6 +20,16 @@ integration. Directory browsing never launches a third-party script. Unknown
 places get the same shared tools and an isolated profile under their actual ID.
 The [25ms directory](https://you.whimper.xyz/explorer/) includes libraries,
 aliases, non-game files and ambiguous names. Only identified games were mapped.
+
+## First Light panels
+
+Open the tab named after the current game. Results last for this session.
+Each panel has **Copy report** and appears in the optional session overlay.
+
+- **RIVALS:** log duel wins and losses to calculate win rate and current streak. Undo removes the latest result.
+- **Dropzone:** start and finish a drop to track survival time and personal best. Kill gain requires numeric `Kills` or `Eliminations` leaderboard values at both ends.
+- **Voxel Wars:** set studs per cell, mark a corner and walk to the opposite one. Player displacement estimates floor area and solid volume including both endpoints.
+- **RoSiege:** select Attack or Defense before logging each round. Results retain their original side when you switch.
 
 ## Using the Games tab
 

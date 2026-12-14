@@ -3027,6 +3027,7 @@ function DawnlightESP:Start()
     -- Deliberately NOT forcing Settings.Enabled: nothing draws until the
     -- user toggles ESP on (quiet-by-default).
     local hidden = false
+    local allocationFailed = false
     task.spawn(function()
         while _running and generation == _generation do
             if Settings.Enabled then
@@ -3038,6 +3039,7 @@ function DawnlightESP:Start()
     _renderConn = RunService.RenderStepped:Connect(function()
         if not Settings.Enabled then
             if hidden then return end
+            allocationFailed = false
             DisableESP()
             for _, pool in pairs(ObjectDrawings) do hideObjPool(pool) end
             if StepPool then for _, step in ipairs(StepPool) do step.Obj.Visible = false end end
@@ -3054,16 +3056,28 @@ function DawnlightESP:Start()
         if not Camera then return end
         local now = tick()
         if now - _lastUpdate >= Settings.RefreshRate then
+            -- Spread large drawing pools across frames, even on crowded servers.
+            local allocated = false
             for _, player in ipairs(Players:GetPlayers()) do
                 if player ~= LocalPlayer then
-                    if not Drawings.ESP[player] then CreateESP(player) end
-                    local ok, err = pcall(function() UpdateESP(player) end)
-                    if not ok then
-                        HidePlayerESP(player)
-                        local message = tostring(err)
-                        if self.LastError ~= message then
-                            self.LastError = message
-                            warn("[Dawnlight ESP] " .. message)
+                    if not Drawings.ESP[player] and not allocated and not allocationFailed then
+                        allocated = true
+                        local ok, err = pcall(CreateESP, player)
+                        if not ok then
+                            allocationFailed = true
+                            self.LastError = "Player drawing allocation: " .. tostring(err)
+                            warn("[Dawnlight ESP] " .. self.LastError)
+                        end
+                    end
+                    if Drawings.ESP[player] then
+                        local ok, err = pcall(UpdateESP, player)
+                        if not ok then
+                            HidePlayerESP(player)
+                            local message = tostring(err)
+                            if self.LastError ~= message then
+                                self.LastError = message
+                                warn("[Dawnlight ESP] " .. message)
+                            end
                         end
                     end
                 end

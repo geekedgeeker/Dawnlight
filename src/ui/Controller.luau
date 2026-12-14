@@ -455,7 +455,7 @@ function UI:_buildGui()
     local camera = workspace.CurrentCamera
     local viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
     self.Window = lib:CreateWindow({
-        Title = self.Backend == "Atlanta" and "DAWN / LIGHT     +     BETA" or "D A W N L I G H T    ·    BETA",
+        Title = "D A W N L I G H T    /    FIRST LIGHT",
         Atlanta = self.Backend == "Atlanta",
         Sidebar = self.Backend == "Standard",
         Center = not self._windowPosition, AutoShow = false,
@@ -905,7 +905,7 @@ function UI:_installWindowTools(index)
         TextColor3 = self.Theme.Text, BackgroundTransparency = 1, ZIndex = 40, Parent = holder,
     })
     self._library:AddToRegistry(expand, {TextColor3 = "FontColor"})
-    pointer:Bind(expand, function()
+    expand.Activated:Connect(function()
         local camera = workspace.CurrentCamera
         if not camera then return end
         if self._restoreBounds then
@@ -916,7 +916,7 @@ function UI:_installWindowTools(index)
             holder.Position = UDim2.fromOffset(8, 8)
             holder.Size = UDim2.fromOffset(camera.ViewportSize.X - 16, camera.ViewportSize.Y - 16)
         end
-    end, nil, nil, 100)
+    end)
     local search = self._library:Create("TextBox", {
         Name = "JumpToSection", Text = "", PlaceholderText = "Find section  /  Enter",
         Font = Enum.Font.Gotham, TextSize = 12, ClearTextOnFocus = false,
@@ -931,8 +931,6 @@ function UI:_installWindowTools(index)
         Position = UDim2.new(1, -110, 0, 9), Size = UDim2.fromOffset(46, 25),
         Text = "", TextSize = 11, ZIndex = 40, Parent = holder,
     })
-    -- Only consume the header press; native text focus still owns typing.
-    pointer:Bind(search, function() end, nil, nil, 100)
     local results, cursor = {}, 0
     search:GetPropertyChangedSignal("Text"):Connect(function()
         local query = search.Text:lower():match("^%s*(.-)%s*$")
@@ -955,7 +953,7 @@ function UI:_installWindowTools(index)
         if #results > 1 then search:CaptureFocus() end
     end)
     local origin, offset
-    pointer:Bind(grip, function(x, y)
+    pointer:Drag(grip, function(x, y)
         self._restoreBounds = nil
         origin = holder.AbsolutePosition
         offset = origin + holder.AbsoluteSize - Vector2.new(x, y)
@@ -967,8 +965,8 @@ function UI:_installWindowTools(index)
         local width = math.clamp(x + offset.X - origin.X, math.min(minWidth, available.X), math.max(available.X, 1))
         local height = math.clamp(y + offset.Y - origin.Y, math.min(320, available.Y), math.max(available.Y, 1))
         holder.Size = UDim2.fromOffset(width, height)
-    end, nil, 100)
-    pointer:Bind(close, function() self:Hide() end, nil, nil, 100)
+    end)
+    close.Activated:Connect(function() self:Hide() end)
 end
 
 function UI:_createWatermark()
@@ -989,11 +987,17 @@ function UI:_createWatermark()
     }, root)
     local rays = {}
     local function stroke(x, y, w, h, angle)
-        table.insert(rays, make("Frame", {
+        local ray = make("Frame", {
             Position = UDim2.fromOffset(x, y), AnchorPoint = Vector2.new(0.5, 0.5),
             Size = UDim2.fromOffset(w, h), Rotation = angle, BorderSizePixel = 0,
             BackgroundColor3 = self.Theme.Accent, ZIndex = 2,
-        }, root))
+        }, root)
+        table.insert(rays, ray)
+        local header = ray:Clone()
+        header.Position = UDim2.fromOffset(x + 2, y - 5)
+        header.ZIndex = 7
+        header.Parent = self.Window.Holder
+        self._library:AddToRegistry(header, {BackgroundColor3 = "AccentColor"})
     end
     for i = -3, 3 do
         local angle = math.rad(i * 24)

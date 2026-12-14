@@ -18,10 +18,13 @@ crew. Every Dawnlight Rob Rush feature hangs off one of those beats.
 - **Player** — WalkSpeed/JumpPower (kept applied across respawns), Fly
   (WASD + Q/E), Noclip. **Aimbot**: hold-key camera lock with FOV circle,
   Head/Torso/Closest parts, role filters (Any/Criminals/Police/Civilians),
-  wall-check raycast, smoothness, Crosshair/Mouse focus. **Silent Aim v2**:
-  gated `Mouse.Hit`/`Target` metamethod spoof + fire-moment camera
-   micro-snap reusing the same targeting. This is experimental and has not
-   been verified against Rob Rush's shot logic; it is not proven silent aim.
+  wall-check raycast, smoothness, Crosshair/Mouse focus. **Response**:
+  Smooth interpolates the camera; Split axis controls yaw and pitch separately;
+  Instant turns immediately. Point preview marks the selected part. Lead preview
+  shows the predicted position (set prediction above zero to see movement).
+  Both previews suspend camera lock, snap and trigger. Neither redirects shots.
+  Sticky strength biases selection only while a part remains eligible.
+  Dynamic radius uses 70° camera FOV as its baseline.
   Shot tracers for local fire. **Vehicle**: Car Fast (MaxSpeed+Torque), Car Fly (hold-key,
   camera-relative), Car Noclip (hold-key).
 - **Visuals** — the full ESP Lib surface (every variant dropdown), plus

@@ -17,6 +17,17 @@ The remote loader uses `main/Dawnlight/hub.luau`. It serves the repository's
 published revision; local changes are not available remotely until uploaded.
 The hub prefers local modules, so replace the entire folder when updating.
 
+## Beta 0.6 — First Light (local build)
+
+- **Controls:** drag the header to move the window. Slider tracks capture mouse
+  or touch input; toggle rows use native buttons. Insert still hides the menu.
+- **Rob Rush:** Smooth, Split axis and Instant camera responses, two marker previews,
+  zoom-aware radius and sticky selection. Removed the global property hook
+  implicated in the stack overflow. Restart the client before switching builds.
+- **Game panels:** RIVALS duel card, Dropzone drop log, Voxel Wars survey and
+  RoSiege side report. [Usage and data sources](docs/GAMES.md).
+- **Visuals:** player drawing pools initialize one per refresh after ESP is enabled.
+
 ## Beta 0.5
 
 - **Games:** [425 directory entries](docs/GAMES.md), name/ID search, 12 results per page,

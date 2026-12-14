@@ -690,14 +690,22 @@ local function aimFocus(ui)
     return Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
 end
 
-local function findAimPart(ui)
+local function aimRadius(values, cam)
+    local radius = values["RobRush.Aim.FOV"] or 120
+    if not values["RobRush.Aim.Dynamic"] then return radius end
+    local halfAngle = math.rad(math.clamp(cam.FieldOfView, 1, 120) / 2)
+    return math.clamp(radius * math.tan(math.rad(35)) / math.tan(halfAngle), 1, cam.ViewportSize.Magnitude)
+end
+
+local function findAimPart(ui, previous)
     local cam = workspace.CurrentCamera
     local char = LocalPlayer.Character
     local root = getRoot(char)
     if not cam or not root then return nil end
     local ctx = RobRush._ctx
     local focus = aimFocus(ui)
-    local fovPx = tonumber(ui.Values["RobRush.Aim.FOV"]) or 120
+    local fovPx = aimRadius(ui.Values, cam)
+    local bias = (ui.Values["RobRush.Aim.Sticky"] or 0) / 100
     local maxDist = tonumber(ui.Values["RobRush.Aim.MaxDistance"]) or 600
     local partMode = ui.Values["RobRush.Aim.Part"] or "Head"
     local roleFilter = ui.Values["RobRush.Aim.Targets"] or "Any"
@@ -737,7 +745,8 @@ local function findAimPart(ui)
                             local sp, onScreen = cam:WorldToViewportPoint(part.Position)
                             if onScreen then
                                 local screenDist = (Vector2.new(sp.X, sp.Y) - focus).Magnitude
-                                if screenDist <= fovPx and screenDist < bestScore then
+                                local score = screenDist * (part == previous and (1 - bias) or 1)
+                                if screenDist <= fovPx and score < bestScore then
                                     local blocked = false
                                     if wallCheck then
                                         local okHit, hit = pcall(function()
@@ -751,7 +760,7 @@ local function findAimPart(ui)
                                         blocked = okHit and hit ~= nil
                                     end
                                     if not blocked then
-                                        bestPart, bestScore = part, screenDist
+                                        bestPart, bestScore = part, score
                                     end
                                 end
                             end
@@ -861,8 +870,24 @@ local function applyCosmetics(ui)
     end
 end
 
+local previousPart, previewDot
+local function response(smooth, frames)
+    return 1 - (1 - 1 / math.max(smooth, 1)) ^ frames
+end
+
+local function leadPoint(values, part)
+    local horizontal = values["RobRush.Aim.Prediction"] / 100
+    local vertical = values["RobRush.Aim.SplitLead"] and values["RobRush.Aim.Vertical"] / 100 or horizontal
+    if horizontal == 0 and vertical == 0 then return part.Position end
+    local velocity = part.AssemblyLinearVelocity
+    if not velocity then return part.Position end
+    return part.Position + Vector3.new(velocity.X * horizontal, velocity.Y * vertical, velocity.Z * horizontal)
+end
+
 local function updateAimbot(ui, dt)
+    if previewDot and previewDot.Visible then previewDot.Visible = false end
     if ui.Visible or not ui.Values["RobRush.Aimbot"] or not workspace.CurrentCamera then
+        previousPart = nil
         if FovCircle and FovCircle.Visible then FovCircle.Visible = false end
         return
     end
@@ -874,31 +899,50 @@ local function updateAimbot(ui, dt)
         FovCircle.Visible = show
         if show then
             FovCircle.Position = aimFocus(ui)
-            FovCircle.Radius = tonumber(ui.Values["RobRush.Aim.FOV"]) or 120
+            FovCircle.Radius = aimRadius(ui.Values, cam)
             FovCircle.Color = ui.Values["RobRush.Aim.UseAccent"] and ui.Theme.Accent or ui.Values["RobRush.Aim.Color"]
             FovCircle.Thickness = ui.Values["RobRush.Aim.Width"]
             FovCircle.Transparency = ui.Values["RobRush.Aim.Opacity"] / 100
         end
     end
-    if not held then return end
-    local part = findAimPart(ui)
+    if not held then previousPart = nil return end
+    local part = findAimPart(ui, previousPart)
+    previousPart = part
     if not part then return end
-    pcall(function()
-        local smooth = tonumber(ui.Values["RobRush.Aim.Smooth"]) or 12
-        local alpha = math.clamp(1 / math.max(smooth, 1), 0.02, 1)
-        if ui.Values["RobRush.Aim.Normalize"] then
-            alpha = 1 - (1 - alpha) ^ (math.clamp(dt, 0, 0.1) * 60)
+    local values = ui.Values
+    local mode = values["RobRush.Aim.Response"]
+    local aimPos = mode == "Point preview" and part.Position or leadPoint(values, part)
+    if mode == "Point preview" or mode == "Lead preview" then
+        local point, visible = cam:WorldToViewportPoint(aimPos)
+        if visible then
+            if not previewDot then
+                local ok, dot = pcall(function() return Drawing.new("Circle") end)
+                if not ok or not dot then return end
+                previewDot = dot
+                dot.Filled, dot.Radius = true, 4
+            end
+            previewDot.Color = values["RobRush.Aim.UseAccent"] and ui.Theme.Accent or values["RobRush.Aim.Color"]
+            previewDot.Position = Vector2.new(point.X, point.Y)
+            previewDot.Visible = true
         end
-        local aimPos = part.Position
-        local pred = tonumber(ui.Values["RobRush.Aim.Prediction"]) or 0
-        if pred > 0 then
-            local vel = nil
-            pcall(function() vel = part.AssemblyLinearVelocity end)
-            if vel then aimPos = part.Position + vel * (pred / 100) end
-        end
-        local desired = CFrame.lookAt(cam.CFrame.Position, aimPos)
-        cam.CFrame = cam.CFrame:Lerp(desired, alpha)
-    end)
+        return
+    end
+    local frames = values["RobRush.Aim.Normalize"] and math.clamp(dt, 0, 0.1) * 60 or 1
+    local alpha = response(values["RobRush.Aim.Smooth"], frames)
+    local current = cam.CFrame
+    if (aimPos - current.Position).Magnitude < 0.001 then return end
+    local desired = CFrame.lookAt(current.Position, aimPos)
+    if mode == "Split axis" then
+        local pitch, yaw = current:ToOrientation()
+        local nextPitch, nextYaw = desired:ToOrientation()
+        local turn = (nextYaw - yaw + math.pi) % (2 * math.pi) - math.pi
+        local tilt = (nextPitch - pitch) * response(values["RobRush.Aim.Pitch"], frames)
+        cam.CFrame = CFrame.new(current.Position) * CFrame.fromOrientation(pitch + tilt, yaw + turn * alpha, 0)
+    elseif mode == "Instant" then
+        cam.CFrame = desired
+    else
+        cam.CFrame = current:Lerp(desired, alpha)
+    end
     -- Triggerbot: fire while locked, rate-limited.
     if ui.Values["RobRush.Triggerbot"] == true then
         local rate = tonumber(ui.Values["RobRush.Triggerbot.Rate"]) or 8
@@ -1082,12 +1126,7 @@ local function updatePoliceAlert(ui)
     end
 end
 
--- Silent aim v2: gated Mouse.Hit/Target metamethod spoof (classic gun
--- scripts reading Mouse.Hit) + fire-moment camera micro-snap (modern
--- camera-raycast guns). Target selection reuses findAimPart (FOV, parts,
--- roles, wall-check), refreshed on the slow loop and cached here.
-local SilentState = { Hooked = false, Part = nil, PredPos = nil, PredAt = 0 }
-local function silentToolEquipped()
+local function snapToolEquipped()
     local char = LocalPlayer.Character
     if not char then return false end
     for _, child in ipairs(char:GetChildren()) do
@@ -1095,61 +1134,17 @@ local function silentToolEquipped()
     end
     return false
 end
-local function refreshSilentTarget(ui)
-    if ui.Values["RobRush.SilentAim"] ~= true or not silentToolEquipped() then
-        SilentState.Part = nil
-        SilentState.PredPos = nil
-        return
-    end
-    SilentState.Part = findAimPart(ui)
-    SilentState.PredPos = nil
-    SilentState.PredAt = tick()
-    if SilentState.Part then
-        SilentState.PredPos = SilentState.Part.Position
-        local pred = tonumber(ui.Values["RobRush.Aim.Prediction"]) or 0
-        if pred > 0 then
-            local vel = nil
-            pcall(function() vel = SilentState.Part.AssemblyLinearVelocity end)
-            if vel then
-                SilentState.PredPos = SilentState.Part.Position + vel * (pred / 100)
-            end
-        end
-    end
-end
-local function installSilentHook()
-    if SilentState.Hooked then return SilentState.Hooked end
-    local ok = pcall(function()
-        if not (hookmetamethod and getrawmetatable) then error("metamethod API unavailable") end
-        local mouse = LocalPlayer:GetMouse()
-        local mt = getrawmetatable(game)
-        local oldIndex = mt.__index
-        hookmetamethod(game, "__index", function(obj, idx)
-            if obj == mouse and SilentState.Part then
-                if idx == "Hit" then
-                    local sp = (SilentState.PredPos and tick() - SilentState.PredAt < 0.25) and SilentState.PredPos or SilentState.Part.Position
-                    return CFrame.new(sp)
-                elseif idx == "Target" then
-                    return SilentState.Part
-                end
-            end
-            return oldIndex(obj, idx)
-        end)
-    end)
-    SilentState.Hooked = ok
-    return ok
-end
-local function updateSilentSnap(ui)
-    if ui.Values["RobRush.SilentAim"] ~= true then return end
-    if not keyHeldFor(ui, "RobRush.Silent.Key") then return end
-    if not silentToolEquipped() then return end
+local function updateCameraSnap(ui)
+    if ui.Visible or not ui.Values["RobRush.CameraSnap"] then return end
+    if not keyHeldFor(ui, "RobRush.Snap.Key") or not snapToolEquipped() then return end
     local pressed = false
     pcall(function() pressed = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) end)
     if not pressed then return end
-    local part = SilentState.Part or findAimPart(ui)
+    local part = findAimPart(ui)
     if not part then return end
     pcall(function()
         local cam = workspace.CurrentCamera
-        cam.CFrame = CFrame.lookAt(cam.CFrame.Position, SilentState.PredPos or part.Position)
+        cam.CFrame = CFrame.lookAt(cam.CFrame.Position, part.Position)
     end)
 end
 
@@ -1235,14 +1230,21 @@ function RobRush:Init(ctx)
     aimSec:AddDropdown("RobRush.Aim.Activation", "Activation", {"Hold", "Always"}, "Hold")
     aimSec:AddBind("RobRush.Aim.Key", "Aim Key", Enum.UserInputType.MouseButton2)
     aimSec:AddDropdown("RobRush.Aim.Mode", "Aim Focus", {"Crosshair", "Mouse"}, "Crosshair")
-    aimSec:AddSliderInt("RobRush.Aim.Smooth", "Smoothness (1 = instant)", 1, 50, 12)
+    aimSec:AddDropdown("RobRush.Aim.Response", "Response", {"Smooth", "Split axis", "Instant", "Point preview", "Lead preview"}, "Smooth")
+    aimSec:AddText("Previews show a dot and pause lock, snap and trigger.")
+    aimSec:AddSliderInt("RobRush.Aim.Smooth", "Smoothness / split yaw", 1, 50, 12)
+    aimSec:AddSliderInt("RobRush.Aim.Pitch", "Split pitch", 1, 50, 18)
     aimSec:AddToggle("RobRush.Aim.Normalize", "Match response across frame rates", true)
     aimSec:AddSlider("RobRush.Aim.Prediction", "Prediction (hundredths of a second)", 0, 200, 0)
+    aimSec:AddToggle("RobRush.Aim.SplitLead", "Separate vertical prediction", false)
+    aimSec:AddSliderInt("RobRush.Aim.Vertical", "Vertical prediction (hundredths)", 0, 200, 0)
     aimSec:AddText("Camera lock pauses while the menu is open.")
     aimSec = aimTab:Section("02   /   Selection")
     aimSec:AddDropdown("RobRush.Aim.Part", "Target Part", {"Head", "Torso", "Closest"}, "Head")
     aimSec:AddDropdown("RobRush.Aim.Targets", "Target Roles", {"Any", "Criminals", "Police", "Civilians"}, "Any")
     aimSec:AddSliderInt("RobRush.Aim.FOV", "FOV Radius (px)", 30, 500, 120)
+    aimSec:AddToggle("RobRush.Aim.Dynamic", "Scale radius with camera zoom", false)
+    aimSec:AddSliderInt("RobRush.Aim.Sticky", "Sticky strength (%)", 0, 100, 0)
     aimSec:AddSlider("RobRush.Aim.MaxDistance", "Max Distance", 50, 2000, 600)
     aimSec:AddToggle("RobRush.Aim.WallCheck", "Wall Check (raycast)", false)
     aimSec:AddToggle("RobRush.Aim.SkipKnocked", "Skip Knocked Targets", true)
@@ -1261,15 +1263,11 @@ function RobRush:Init(ctx)
     end)
     aimSec = aimTab:Section("04   /   Extras")
     aimSec:AddToggle("RobRush.ShotTracers", "Shot Tracers (local fire)", false)
-    aimSec:AddToggle("RobRush.SilentAim", "Experimental Hit spoof + camera snap", false, function(v)
-        if v then installSilentHook() end
-        if not v then SilentState.Part = nil SilentState.PredPos = nil end
-        if ui.Notify then ui:Notify("ROB RUSH", "Silent Aim " .. (v and "ON (hook: " .. tostring(SilentState.Hooked) .. ")" or "OFF")) end
-    end)
-    aimSec:AddBind("RobRush.Silent.Key", "Silent Key (hold)", Enum.UserInputType.MouseButton2)
+    aimSec:AddToggle("RobRush.CameraSnap", "Camera snap on click", false)
+    aimSec:AddBind("RobRush.Snap.Key", "Snap key (hold)", Enum.UserInputType.MouseButton2)
     aimSec:AddToggle("RobRush.Triggerbot", "Triggerbot (fire on lock)", false)
     aimSec:AddSliderInt("RobRush.Triggerbot.Rate", "Triggerbot Rate/s", 1, 30, 8)
-    aimSec:AddText("Trigger requires camera lock. Experimental mode uses its own hold key.")
+    aimSec:AddText("Trigger requires camera lock. Snap uses its own hold key. Close with Insert to resume.")
 
     -- Vehicle handling ----------------------------------------------------------
     local carSec = ui:Tab("Player"):Section("Vehicle")
@@ -1540,7 +1538,7 @@ function RobRush:Init(ctx)
     feature("RobRush: Role ESP controls")
     feature("RobRush: Radar controls")
     feature("RobRush: Vehicle model filter")
-    feature("RobRush: Silent aim v2")
+    feature("RobRush: Camera snap")
     feature("RobRush: Custom keywords + loot colors")
     feature("RobRush: Heist/Stealth/Collector presets")
     feature("RobRush: Event notifications")
@@ -1644,12 +1642,8 @@ function RobRush:Init(ctx)
         if gps or values["RobRush.GPS"] then updateGps(ui) end
         gps = values["RobRush.GPS"]
         updateAimbot(ui, dt)
-        if not ui.Visible and values["RobRush.SilentAim"] and keyHeldFor(ui, "RobRush.Silent.Key") then
-            if tick() - SilentState.PredAt >= 0.1 then refreshSilentTarget(ui) end
-            updateSilentSnap(ui)
-        elseif SilentState.Part then
-            SilentState.Part, SilentState.PredPos, SilentState.PredAt = nil, nil, 0
-        end
+        local mode = values["RobRush.Aim.Response"]
+        if mode ~= "Point preview" and mode ~= "Lead preview" then updateCameraSnap(ui) end
         applyFakeAngle(ui)
         local car = values["RobRush.CarFast"] or values["RobRush.CarFly"] or values["RobRush.CarNoclip"]
         if driving or car then applyCarFeatures(ui) end
@@ -1673,6 +1667,8 @@ function RobRush:Init(ctx)
 end
 
 function RobRush:Destroy()
+    if previewDot then previewDot:Remove() end
+    previewDot, previousPart = nil, nil
     for _, connection in ipairs(self._inputConnections or {}) do connection:Disconnect() end
     self._held = nil
     local ui = self._ctx and self._ctx.UI
@@ -1691,8 +1687,6 @@ function RobRush:Destroy()
     applyCosmetics(ui)
     applySky(ui)
     applyCarFeatures(ui)
-    SilentState.Part = nil
-    SilentState.PredPos = nil
     if self._renderConnection then self._renderConnection:Disconnect() end
     for tool, connection in pairs(ShotHooked) do
         connection:Disconnect()

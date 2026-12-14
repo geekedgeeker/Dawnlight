@@ -172,12 +172,11 @@ function Library:CreateLabel(Properties, IsHud)
     return Library:Create(_Instance, Properties);
 end;
 
-function Library:MakeDraggable(Instance, Cutoff)
+function Library:MakeDraggable(Instance, Cutoff, handle)
     Instance.Active = true;
     local offset
-    Library.Pointer:Bind(Instance, function(x, y)
-        if y - Instance.AbsolutePosition.Y > (Cutoff or 40) then return false end
-        if Library:MouseIsOverOpenedFrame() then return false end
+    Library.Pointer:Drag(handle or Instance, function(x, y)
+        if not handle and y - Instance.AbsolutePosition.Y > (Cutoff or 40) then return false end
         offset = Vector2.new(x, y) - Instance.AbsolutePosition
         return true
     end, function(x, y)
@@ -188,7 +187,7 @@ function Library:MakeDraggable(Instance, Cutoff)
         local py = math.clamp(y - offset.Y, 0, math.max(viewport.Y - size.Y, 0))
         Instance.AnchorPoint = Vector2.new(0, 0)
         Instance.Position = UDim2.fromOffset(px, py)
-    end, nil, 1)
+    end)
 end;
 
 function Library:AddToolTip(InfoStr, HoverInstance)
@@ -901,13 +900,13 @@ do
         end;
 
         local function bindChannel(frame, apply)
-            Library.Pointer:Bind(frame, nil, function(x, y)
+            Library.Pointer:Drag(frame, nil, function(x, y)
                 local pos, size = frame.AbsolutePosition, frame.AbsoluteSize
                 local u = math.clamp((x - pos.X) / math.max(size.X, 1), 0, 1)
                 local v = math.clamp((y - pos.Y) / math.max(size.Y, 1), 0, 1)
                 apply(u, v)
                 ColorPicker:Display()
-            end, function() Library:AttemptSave() end, 200)
+            end, function() Library:AttemptSave() end)
         end
         bindChannel(SatVibMap, function(u, v) ColorPicker.Sat, ColorPicker.Vib = u, 1 - v end)
         bindChannel(HueSelectorInner, function(_, v) ColorPicker.Hue = v end)
@@ -1851,7 +1850,8 @@ do
             Parent = ToggleLabel;
         });
 
-        local ToggleRegion = Library:Create('Frame', {
+        local ToggleRegion = Library:Create('TextButton', {
+            Text = ""; AutoButtonColor = false; Active = true;
             BackgroundTransparency = 1;
             Size = UDim2.new(1, 0, 1, 0);
             ZIndex = 8;
@@ -1902,11 +1902,10 @@ do
             Library:UpdateDependencyBoxes();
         end;
 
-        Library.Pointer:Bind(ToggleRegion, function()
-            if Library:MouseIsOverOpenedFrame() then return false end
+        ToggleRegion.Activated:Connect(function()
             Toggle:SetValue(not Toggle.Value)
             Library:AttemptSave()
-        end, nil, nil, 10)
+        end)
 
         if Toggle.Risky then
             Library:RemoveFromRegistry(ToggleLabel)
@@ -2108,14 +2107,17 @@ do
                 end
             end)
         end
-        Library.Pointer:Bind(SliderInner, function()
-            return not Library:MouseIsOverOpenedFrame()
-        end, function(x)
+        local track = Library:Create("TextButton", {
+            Name = "SliderTrack", Text = "", BackgroundTransparency = 1, AutoButtonColor = false,
+            Size = UDim2.new(1, 0, 1, 6), Position = UDim2.fromOffset(0, -3),
+            ZIndex = 10, Parent = SliderInner,
+        })
+        Library.Pointer:Drag(track, nil, function(x)
             local width = math.max(SliderInner.AbsoluteSize.X, 1)
             local offset = math.clamp(x - SliderInner.AbsolutePosition.X, 0, width)
             local value = Slider:GetValueFromXOffset(offset)
             if value ~= Slider.Value then Slider:SetValue(value) end
-        end, function() Library:AttemptSave() end, 10)
+        end, function() Library:AttemptSave() end)
 
         Slider:Display();
         Groupbox:AddBlank(Info.BlankSize or 6);
@@ -2962,8 +2964,11 @@ function Library:CreateWindow(...)
         Parent = ScreenGui;
     });
 
-    Library.Pointer.Menu = Outer
-    Library:MakeDraggable(Outer, 42);
+    local dragHandle = Library:Create("TextButton", {
+        Name = "TitleGrip", Text = "", BackgroundTransparency = 1, AutoButtonColor = false,
+        Size = UDim2.new(1, -271, 0, 42), ZIndex = 39, Parent = Outer,
+    })
+    Library:MakeDraggable(Outer, 42, dragHandle)
 
     local Inner = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
@@ -2981,8 +2986,8 @@ function Library:CreateWindow(...)
     });
 
     local WindowLabel = Library:CreateLabel({
-        Position = UDim2.new(0, 16, 0, 0);
-        Size = UDim2.new(1, -294, 0, 42);
+        Position = UDim2.new(0, 50, 0, 0);
+        Size = UDim2.new(1, -328, 0, 42);
         TextTruncate = Enum.TextTruncate.AtEnd;
         Font = Enum.Font.GothamBold;
         TextSize = 14;
@@ -3237,6 +3242,7 @@ function Library:CreateWindow(...)
         end;
 
         function Tab:ShowTab()
+            Library.Pointer:Cancel()
             Window.ActiveTab = Name;
             Window:SetWindowTitle(Config.Title .. "     /     " .. string.upper(Name))
             for _, Tab in next, Window.Tabs do

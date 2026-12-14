@@ -1,101 +1,83 @@
--- One capture owner for all draggable UI. No polling mouse-button state or
--- yielding inside a GUI signal callback. Positions use viewport coordinates.
+-- Start on the native hit target. Keep capture when the pointer leaves it.
 return function(input, runService, screen, onError)
-    local router = {Regions = {}, Overlays = {}, Connections = {}, Capture = nil, Destroyed = false}
-    local function point()
-        local p = input:GetMouseLocation()
-        return p.X, p.Y
-    end
-    local function inside(frame, x, y)
-        local p, s = frame.AbsolutePosition, frame.AbsoluteSize
-        return x >= p.X and y >= p.Y and x <= p.X + s.X and y <= p.Y + s.Y
-    end
-    local function visible(frame, x, y, clip)
-        local current = frame
-        while current and current ~= screen do
-            if current:IsA("GuiObject") then
-                if not current.Visible then return false end
-                if clip and current.ClipsDescendants and not inside(current, x, y) then return false end
-            end
-            current = current.Parent
-        end
-        return current == screen and screen.Enabled
-    end
+    local router = {Connections = {}, Destroyed = false}
     local function invoke(fn, ...)
         if not fn then return true end
         local ok, result = pcall(fn, ...)
-        if not ok then
-            if onError then onError(result) end
-            return false
-        end
-        return result ~= false
+        if not ok and onError then onError(result) end
+        return ok and result ~= false
     end
     function router:Cancel()
         local active = self.Capture
         self.Capture = nil
-        self.LastX, self.LastY = nil, nil
         if active then invoke(active.Finish) end
-    end
-    function router:Bind(frame, begin, move, finish, priority)
-        local region = {Frame = frame, Begin = begin, Move = move, Finish = finish,
-            Priority = priority or 0, Enabled = true}
-        table.insert(self.Regions, region)
-        if frame.Parent == screen then table.insert(self.Overlays, region) end
-        return region
-    end
-    function router:Begin(x, y)
-        if self.Destroyed then return end
-        self:Cancel()
-        local candidates = {}
-        local regions = self.Menu and not self.Menu.Visible and self.Overlays or self.Regions
-        for _, region in ipairs(regions) do
-            if region.Enabled and inside(region.Frame, x, y) and visible(region.Frame, x, y, true) then
-                table.insert(candidates, region)
-            end
-        end
-        table.sort(candidates, function(a, b) return a.Priority > b.Priority end)
-        for _, region in ipairs(candidates) do
-            if invoke(region.Begin, x, y) then
-                if region.Move and not self.Destroyed then
-                    self.Capture = region
-                    self:Move(x, y)
-                end
-                return
-            end
-        end
     end
     function router:Move(x, y)
         local active = self.Capture
-        if not active then return end
-        if not active.Enabled or not visible(active.Frame, x, y, false) then self:Cancel() return end
-        if x == self.LastX and y == self.LastY then return end
-        self.LastX, self.LastY = x, y
+        if not active or (active.X == x and active.Y == y) then return end
+        if not screen.Enabled or not active.Frame.Parent then self:Cancel() return end
+        active.X, active.Y = x, y
         if not invoke(active.Move, x, y) then self:Cancel() end
+    end
+    function router:Drag(frame, begin, move, finish)
+        local function start(x, y, touch)
+            if self.Destroyed or self.Capture or not screen.Enabled then return end
+            if not invoke(begin, x, y) then return end
+            self.Capture = {Frame = frame, Move = move, Finish = finish, Touch = touch}
+            self:Move(x, y)
+        end
+        frame.Active = true
+        frame.InputBegan:Connect(function(event)
+            local kind = event.UserInputType
+            if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch then return end
+            local p = event.Position or input:GetMouseLocation()
+            start(p.X, p.Y, kind == Enum.UserInputType.Touch and event or nil)
+        end)
+        if frame:IsA("TextButton") then
+            frame.MouseButton1Down:Connect(function(x, y) start(x, y) end)
+            frame.MouseMoved:Connect(function(x, y)
+                local active = self.Capture
+                if active and active.Frame == frame and not active.Touch then self:Move(x, y) end
+            end)
+            frame.MouseButton1Up:Connect(function()
+                local active = self.Capture
+                if active and active.Frame == frame and not active.Touch then self:Cancel() end
+            end)
+        end
     end
     local function connect(signal, fn)
         table.insert(router.Connections, signal:Connect(fn))
     end
-    connect(input.InputBegan, function(event)
-        if event.UserInputType == Enum.UserInputType.MouseButton1 then router:Begin(point()) end
+    connect(input.InputChanged, function(event)
+        local active = router.Capture
+        if not active then return end
+        if event == active.Touch or (not active.Touch and event.UserInputType == Enum.UserInputType.MouseMovement) then
+            local p = event.Position
+            if p then
+                active.EventDriven = true
+                router:Move(p.X, p.Y)
+            end
+        end
     end)
     connect(input.InputEnded, function(event)
-        if event.UserInputType == Enum.UserInputType.MouseButton1 then router:Cancel() end
+        local active = router.Capture
+        if active and (event == active.Touch or (not active.Touch and event.UserInputType == Enum.UserInputType.MouseButton1)) then
+            router:Cancel()
+        end
     end)
-    -- GetMouseLocation remains authoritative if the executor drops InputChanged.
     connect(runService.RenderStepped, function()
-        if router.Capture then router:Move(point()) end
+        local active = router.Capture
+        if active and not active.Touch and not active.EventDriven then
+            local p = input:GetMouseLocation()
+            router:Move(p.X, p.Y)
+        end
     end)
-    pcall(function()
-        connect(input.WindowFocusReleased, function() router:Cancel() end)
-    end)
+    pcall(function() connect(input.WindowFocusReleased, function() router:Cancel() end) end)
     function router:Destroy()
-        self:Cancel()
         self.Destroyed = true
+        self:Cancel()
         for _, connection in ipairs(self.Connections) do connection:Disconnect() end
         self.Connections = {}
-        self.Regions = {}
-        self.Overlays = {}
-        self.Menu = nil
     end
     return router
 end

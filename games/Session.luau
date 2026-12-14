@@ -1,6 +1,12 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Session = {}
+local boards = {
+    [6035872082] = "Duel card",
+    [10769850944] = "Drop log",
+    [10773416193] = "Voxel survey",
+    [10775229467] = "Side report",
+}
 
 local function duration(seconds)
     local n = math.max(0, math.floor(seconds))
@@ -24,7 +30,7 @@ local function directoryPanel(tab, ui, directory)
     local function describe(label)
         local entry = choices[label]
         if not entry then detail:SetLabel("Try a shorter name or a place ID.") return end
-        local notes = entry.Universe == 10778875696 and "Rob Rush module" or "Shared tools"
+        local notes = boards[entry.Universe] or (entry.Universe == 10778875696 and "Rob Rush module" or "Shared tools")
         detail:SetLabel(entry.Title .. "\n" .. notes .. "   /   " .. entry.Id)
     end
     local function display(n)
@@ -86,6 +92,90 @@ function Session.choose(values, hints, choice)
     return names[1], values[names[1]]
 end
 
+local function mountBoard(ui, player, entry)
+    local name = boards[entry.Universe]
+    if not name then return end
+    local section = ui:Tab(entry.Title):Section("FIRST LIGHT   /   " .. name)
+    local label = section:AddText("Ready")
+    local refresh
+    if name == "Voxel survey" then
+        local origin
+        local function position()
+            local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+            return root and root.Position
+        end
+        refresh = function()
+            if not origin then label:SetLabel("Mark the first corner, then move to the opposite corner.") return end
+            local here = position()
+            if not here then label:SetLabel("Waiting for character") return end
+            local d, unit = here - origin, ui:Get("Survey.Unit")
+            local function cells(n) return 1 + math.floor(math.abs(n) / unit + 0.5) end
+            local x, y, z = cells(d.X), cells(d.Y), cells(d.Z)
+            label:SetLabel(string.format("%d × %d × %d cells\nFloor %d   /   Solid %d", x, y, z, x*z, x*y*z))
+        end
+        section:AddSliderInt("Survey.Unit", "Studs per cell", 1, 20, 4, refresh)
+        section:AddButton("Mark first corner", function() origin = position() refresh() end)
+        section:AddButton("Clear survey", function() origin = nil refresh() end)
+    elseif name == "Drop log" then
+        local start, best, kills, last
+        local function count()
+            local stats = readStats(player)
+            return stats.Kills or stats.Eliminations
+        end
+        refresh = function()
+            if not start then label:SetLabel(last or "Start a drop to time survival.") return end
+            local now = count()
+            local gain = now and kills and now >= kills and tostring(now - kills) or "—"
+            label:SetLabel(duration(tick() - start) .. "   /   Kills gained: " .. gain)
+        end
+        section:AddButton("Start drop", function()
+            if start then return end
+            start, kills = tick(), count()
+            refresh()
+        end)
+        section:AddButton("Finish drop", function()
+            if not start then return end
+            refresh()
+            best = math.max(best or 0, tick() - start)
+            last, start = label.Spec.Label .. "\nLongest drop: " .. duration(best), nil
+            refresh()
+        end)
+    else
+        local duel = name == "Duel card"
+        local history = {}
+        if not duel then section:AddDropdown("Siege.Side", "Current side", {"Attack", "Defense"}, "Attack") end
+        local function record(win)
+            table.insert(history, {Win = win, Side = ui:Get("Siege.Side")})
+            refresh()
+        end
+        refresh = function()
+            local wins, streak, attacks, attackWins = 0, 0, 0, 0
+            for _, round in ipairs(history) do
+                if round.Win then wins, streak = wins + 1, streak + 1 else streak = 0 end
+                if round.Side == "Attack" then
+                    attacks = attacks + 1
+                    if round.Win then attackWins = attackWins + 1 end
+                end
+            end
+            if duel then
+                label:SetLabel(string.format("%d W  /  %d L  /  %.0f%%\nWin streak: %d", wins, #history - wins,
+                    100 * wins / math.max(#history, 1), streak))
+            else
+                label:SetLabel(string.format("Attack: %d/%d won\nDefense: %d/%d won", attackWins, attacks,
+                    wins - attackWins, #history - attacks))
+            end
+        end
+        section:AddButton(duel and "Duel won" or "Round won", function() record(true) end)
+        section:AddButton(duel and "Duel lost" or "Round lost", function() record(false) end)
+        section:AddButton("Undo last result", function() if #history > 0 then table.remove(history) refresh() end end)
+        section:AddButton("Clear results", function() history = {} refresh() end)
+    end
+    refresh()
+    section:AddButton("Copy report", function() copy(ui, entry.Title .. "\n" .. label.Spec.Label) end)
+    local live = name == "Voxel survey" or name == "Drop log"
+    return {Name = name, Label = label, Update = live and refresh or nil}
+end
+
 function Session.start(ctx, directory, entry)
     local ui, player = ctx.UI, Players.LocalPlayer
     local tab = ui:Tab("Games")
@@ -93,7 +183,7 @@ function Session.start(ctx, directory, entry)
     local current = tab:Section("Now playing")
     current:AddText(entry.Title)
     current:AddText(string.format("Place %.0f   /   %s", game.PlaceId,
-        entry.Unknown and "Universal" or (ctx.GameModule and "Dedicated" or "Shared tools")))
+        entry.Unknown and "Universal" or boards[entry.Universe] or (ctx.GameModule and "Dedicated" or "Shared tools")))
     current:AddButton("Save game profile", function() ui:SaveConfig(profile) end)
     current:AddButton("Load game profile", function()
         local ok, reason = ui:LoadConfig(profile)
@@ -109,6 +199,7 @@ function Session.start(ctx, directory, entry)
 
     local progress = tab:Section("Session goals")
     local state = {Elapsed = 0, Splits = {}, Samples = {}, Age = 0}
+    state.Board = mountBoard(ui, player, entry)
     local summary = progress:AddText("Tracking off")
     local function resetMetric()
         state.Metric, state.Base, state.Start, state.Reached = nil, nil, nil, false
@@ -223,6 +314,7 @@ function Session.start(ctx, directory, entry)
         elapsed = elapsed + dt
         if elapsed < 1 then return end
         state.Age, elapsed = state.Age + elapsed, 0
+        if state.Board and state.Board.Update and (ui.Visible or flags["Session.HUD"]) then state.Board.Update() end
         if flags["Session.Track"] then sample() end
         if flags["Session.Clock"] then showClock() end
         local samples = state.Samples
@@ -233,7 +325,8 @@ function Session.start(ctx, directory, entry)
             state.Samples = {}
         end
         if flags["Session.HUD"] then
-            ui:_panel("Session", table.concat({entry.Title, time.Spec.Label, summary.Spec.Label, timings.Spec.Label}, "\n"), true, 0)
+            ui:_panel("Session", table.concat({entry.Title, time.Spec.Label, summary.Spec.Label, timings.Spec.Label,
+                state.Board and state.Board.Label.Spec.Label}, "\n"), true, 0)
         end
     end)
     return state

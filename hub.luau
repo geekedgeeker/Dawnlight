@@ -163,7 +163,8 @@ if Assets then ctx.AssetBrowser = ui:AddAssetBrowser(Assets) end
 
 local betaSec = ui:Tab("Dawnlight"):Section("Beta")
 betaSec:AddText("Dawnlight  /  " .. Core.Version .. "\n" .. ui.PlaceTitle)
-betaSec:AddText(RobRush and "Rob Rush module  /  Experimental" or "Shared tools  /  No dedicated module")
+local board = ctx.Session and ctx.Session.Board
+betaSec:AddText(RobRush and "Rob Rush module  /  Experimental" or (board and board.Name or "Shared tools"))
 betaSec:AddButton("Print Feature Report", function()
     local ok, report = pcall(function() return Core:FeatureReport() end)
     if ok and report then Core:ConsolePrint(report) end
