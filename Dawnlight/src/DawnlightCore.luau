@@ -19,7 +19,7 @@ local LocalPlayer = Players.LocalPlayer
 
 local Core = {
     Name = "Dawnlight",
-    Version = "0.3.0-beta",
+    Version = "0.4.0-beta",
     _features = {},
     _featureCount = 0
 }
@@ -85,8 +85,10 @@ end
 Core.ConfigFolder = "Dawnlight/Configs"
 
 local function serializeValue(v)
-    if type(v) == "Color3" then
+    if typeof(v) == "Color3" then
         return { __dawnColor = true, r = v.R, g = v.G, b = v.B }
+    elseif typeof(v) == "EnumItem" then
+        return { __dawnEnum = tostring(v) }
     elseif type(v) == "table" then
         local out = {}
         for k, val in pairs(v) do out[k] = serializeValue(val) end
@@ -97,6 +99,12 @@ end
 
 local function deserializeValue(v)
     if type(v) == "table" then
+        if v.__dawnEnum then
+            local category, name = tostring(v.__dawnEnum):match("^Enum%.(%w+)%.(%w+)$")
+            if category ~= "KeyCode" and category ~= "UserInputType" then return nil end
+            local ok, result = pcall(function() return Enum[category][name] end)
+            return ok and result or nil
+        end
         if v.__dawnColor then
             return Color3.new(v.r or 1, v.g or 1, v.b or 1)
         end
@@ -125,7 +133,13 @@ local function jsonDecode(str)
     return HttpService:JSONDecode(str)
 end
 
+local function validConfigName(name)
+    return type(name) == "string" and #name > 0 and #name <= 64
+        and name:match("^[%w_%-]+$") ~= nil
+end
+
 function Core:ConfigSave(name, data)
+    if not validConfigName(name) then return false, "Use letters, digits, _ or - for config names" end
     if not (writefile and isfile) then return false, "filesystem unavailable" end
     pcall(function() if makefolder then makefolder(self.ConfigFolder) end end)
     local payload = { DawnlightConfig = 1, Name = name, SavedAt = os.date("%Y-%m-%d %H:%M:%S"), Values = serializeValue(data) }
@@ -137,6 +151,7 @@ function Core:ConfigSave(name, data)
 end
 
 function Core:ConfigLoad(name)
+    if not validConfigName(name) then return nil, "invalid config name" end
     if not (readfile and isfile) then return nil, "filesystem unavailable" end
     local path = self.ConfigFolder .. "/" .. name .. ".json"
     local exists = false
@@ -167,6 +182,7 @@ function Core:ConfigList()
 end
 
 function Core:ConfigDelete(name)
+    if not validConfigName(name) then return false, "invalid config name" end
     if delfile then
         local filePath = self.ConfigFolder .. "/" .. name .. ".json"
         return pcall(function() return delfile(filePath) end)
@@ -178,7 +194,7 @@ end
   Discord webhook sender. Uses REAL's request() when present, else HttpPost.
   Runs in a spawned thread because request() yields. ]]
 local function colorToDecimal(c)
-    if type(c) ~= "Color3" then return 0xFF9A3D end
+    if typeof(c) ~= "Color3" then return 0xFF9A3D end
     local r = math.floor(math.clamp(c.R, 0, 1) * 255)
     local g = math.floor(math.clamp(c.G, 0, 1) * 255)
     local b = math.floor(math.clamp(c.B, 0, 1) * 255)
@@ -246,7 +262,7 @@ function Core:GetServerInfo()
         PlaceId = game.PlaceId,
         JobId = game.JobId,
         PlayerCount = #Players:GetPlayers(),
-        PlaceName = tostring(game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name or "?")
+        PlaceName = tostring(game.PlaceId)
     }
     pcall(function()
         local stats = game:GetService("Stats")
@@ -295,7 +311,7 @@ function Core:PlayerListData()
             Armor = 0,
             Team = (player.Team and player.Team.Name) or "None"
         }
-        pcall(function() entry.IsFriend = Players:IsFriendsWith(player.UserId) end)
+        pcall(function() entry.IsFriend = LocalPlayer:IsFriendsWith(player.UserId) end)
         pcall(function() entry.Role = player:GetAttribute("RRRole") or "Civilian" end)
         pcall(function() entry.Armor = tonumber(player:GetAttribute("RRArmor")) or 0 end)
         local char = player.Character

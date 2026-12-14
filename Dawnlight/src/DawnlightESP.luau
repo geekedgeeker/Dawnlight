@@ -170,7 +170,7 @@ local Settings = {
     ChamsDepth = "AlwaysOnTop", -- AlwaysOnTop | Occluded
 
     -- Object ESP (loot/vehicles/etc registered via ESP:AddObjectTarget)
-    ObjectESPEnabled = true,
+    ObjectESPEnabled = false,
     ObjectMaxDistance = 1200,
     ObjectShowName = true,
     ObjectShowDistance = true,
@@ -357,6 +357,7 @@ local function HidePlayerESP(player)
             if esp.Arrow.Text then esp.Arrow.Text.Visible = false end
         end
         if esp.JointDots then for _, o in ipairs(esp.JointDots) do o.Visible = false end end
+        if esp.HealthDots then for _, o in ipairs(esp.HealthDots) do o.Visible = false end end
     end
     local skeleton = Drawings.Skeleton[player]
     if skeleton then for _, o in pairs(skeleton) do o.Visible = false end end
@@ -573,6 +574,8 @@ local function CreateESP(player)
     end
     local jointDots = {}
     for i = 1, 14 do jointDots[i] = newCircle(3) end
+    local healthDots = {}
+    for i = 1, 14 do healthDots[i] = newCircle(3) end
 
     local arrowLines = newLinePool(4)
     local arrowText = Drawing.new("Text")
@@ -606,6 +609,7 @@ local function CreateESP(player)
         Snapline = snapline,
         Arrow = { Lines = arrowLines, Dot = newCircle(7), Text = arrowText },
         JointDots = jointDots,
+        HealthDots = healthDots,
         -- runtime state (not drawings)
         GhostHealth = nil,
         LastHealth = nil,
@@ -615,19 +619,30 @@ local function CreateESP(player)
     }
 end
 
+local function RestorePlayerMaterials(player)
+    local esp = Drawings.ESP[player]
+    if not esp or not esp.MatOriginals then return end
+    for part, original in pairs(esp.MatOriginals) do
+        pcall(function()
+            part.Material = original.Material
+            part.Color = original.Color
+        end)
+    end
+    esp.MatOriginals = nil
+end
+
 local function RemoveESP(player)
+    RestorePlayerMaterials(player)
     local esp = Drawings.ESP[player]
     if esp then
         local function wipe(t)
             if not t then return end
-            if type(t) == "table" and (t.Lines or t.Dot or t.Text) then
-                wipe(t.Lines)
-                if t.Dot then t.Dot:Remove() end
-                if t.Text then t.Text:Remove() end
+            if t.Remove then
+                pcall(function() t:Remove() end)
                 return
             end
             for _, obj in pairs(t) do
-                if obj and obj.Remove then pcall(function() obj:Remove() end) end
+                if obj then wipe(obj) end
             end
         end
         local function wipeOne(o) if o then o:Remove() end end
@@ -638,6 +653,7 @@ local function RemoveESP(player)
         wipe(esp.HealthBar); wipe(esp.HealthTicks); wipe(esp.HealthStrips); wipeOne(esp.HealthGhost)
         wipe(esp.Info); wipeOne(esp.NamePlate); wipeOne(esp.NameUnderline)
         wipeOne(esp.Snapline); wipe(esp.Arrow); wipe(esp.JointDots)
+        wipe(esp.HealthDots)
         Drawings.ESP[player] = nil
     end
     
@@ -1583,16 +1599,19 @@ local function UpdateESP(player)
         -- Afterglow ghost: holds the pre-damage value, drains slowly.
         if esp.GhostHealth == nil then esp.GhostHealth = healthPercent end
         if healthPercent < esp.GhostHealth then
-            local drain = (Settings.GhostDecay or 0.35) * (Settings.RefreshRate or 0.007)
+            local elapsed = math.clamp(tick() - (esp.LastHealthUpdate or tick()), 0, 0.25)
+            local drain = (Settings.GhostDecay or 0.35) * elapsed
             esp.GhostHealth = math.max(healthPercent, esp.GhostHealth - drain)
         else
             esp.GhostHealth = healthPercent
         end
+        esp.LastHealthUpdate = tick()
 
         local segmented = Settings.HealthSegmented == true or Settings.HealthStyle == "TopSegmented" or Settings.HealthStyle == "LeftSegmented"
         local segCount = math.clamp(Settings.HealthSegments or 5, 2, 5)
 
-        if Settings.HealthStyle == "RingArc" and esp.JointDots then
+        if (Settings.HealthStyle == "RingArc" or Settings.HealthStyle == "Pips"
+            or Settings.HealthStyle == "HaloMeter") and esp.HealthDots then
             -- Dawnlight exclusive: dotted ring around the head, dots fill
             -- clockwise with HP. Uses the JointDots pool (shares it with
             -- skeleton Nodes; whichever renders last wins, by design).
@@ -1602,12 +1621,17 @@ local function UpdateESP(player)
             if esp.HealthStrips then for _, s in ipairs(esp.HealthStrips) do s.Visible = false end end
             local headC = Vector2.new(boxPosition.X + boxSize.X/2, boxPosition.Y + boxSize.Y * 0.12)
             local rr = math.max(boxWidth * 0.34, 8)
-            for i, dot in ipairs(esp.JointDots) do
-                if (i - 1) / #esp.JointDots < healthPercent then
-                    local a = math.rad(-90) + (i - 1) / #esp.JointDots * math.pi * 2
-                    dot.Position = headC + Vector2.new(math.cos(a) * rr, math.sin(a) * rr)
+            for i, dot in ipairs(esp.HealthDots) do
+                local fraction = (i - 1) / #esp.HealthDots
+                if fraction < healthPercent or Settings.HealthStyle == "HaloMeter" then
+                    local a = math.rad(-90) + fraction * math.pi * 2
+                    if Settings.HealthStyle == "Pips" then
+                        dot.Position = Vector2.new(boxPosition.X + fraction * boxSize.X, boxPosition.Y - 10)
+                    else
+                        dot.Position = headC + Vector2.new(math.cos(a) * rr, math.sin(a) * rr)
+                    end
                     dot.Radius = 2.5
-                    dot.Color = healthTextColor()
+                    dot.Color = fraction < healthPercent and healthTextColor() or Color3.fromRGB(55, 55, 65)
                     dot.Filled = true
                     dot.Transparency = distAlpha
                     dot.Visible = true
@@ -1615,12 +1639,13 @@ local function UpdateESP(player)
                     dot.Visible = false
                 end
             end
-        elseif Settings.HealthStyle == "Text" then
+        elseif Settings.HealthStyle == "Text" or Settings.HealthStyle == "CriticalBadge" then
             for _, o in pairs(esp.HealthBar) do if o ~= esp.HealthBar.Text then o.Visible = false end end
             if esp.HealthGhost then esp.HealthGhost.Visible = false end
             if esp.HealthTicks then for _, t in ipairs(esp.HealthTicks) do t.Visible = false end end
             if esp.HealthStrips then for _, s in ipairs(esp.HealthStrips) do s.Visible = false end end
-            esp.HealthBar.Text.Text = healthText()
+            esp.HealthBar.Text.Text = Settings.HealthStyle == "CriticalBadge"
+                and ((lowHp and "[CRITICAL] " or "[HP] ") .. healthText()) or healthText()
             esp.HealthBar.Text.Color = healthTextColor()
             esp.HealthBar.Text.Position = Vector2.new(boxPosition.X + boxSize.X/2, boxPosition.Y + boxSize.Y + 16)
             esp.HealthBar.Text.Transparency = distAlpha
@@ -1690,11 +1715,11 @@ local function UpdateESP(player)
                             if isHorizontal then
                                 local chunkW = barLen / segCount
                                 strip.Position = Vector2.new(barPos.X + chunkW * fromBottom, barPos.Y + 1)
-                                strip.Size = Vector2.new(chunkW * f - 1, barThick - 2)
+                                strip.Size = Vector2.new(math.max(chunkW * f - 1, 0), math.max(barThick - 2, 1))
                             else
                                 local chunkH = barLen / segCount
                                 strip.Position = Vector2.new(barPos.X + 1, barPos.Y + barLen - chunkH * (fromBottom + 1))
-                                strip.Size = Vector2.new(barThick - 2, chunkH * f - 1)
+                                strip.Size = Vector2.new(math.max(barThick - 2, 1), math.max(chunkH * f - 1, 0))
                             end
                             strip.Color = segColor
                             strip.Transparency = distAlpha
@@ -1825,7 +1850,8 @@ local function UpdateESP(player)
     end
 
     -- Distance line (was created but never rendered in the original file).
-    if Settings.ShowDistance then
+    local anyElementOn = Settings.BoxESP or Settings.TracerESP or Settings.HealthESP or Settings.NameESP or Settings.SkeletonESP or Settings.ChamsEnabled
+    if Settings.ShowDistance and anyElementOn then
         esp.Info.Distance.Text = FormatDistance(distanceNow)
         esp.Info.Distance.Size = scaledSize
         esp.Info.Distance.Color = textColor
@@ -2034,6 +2060,13 @@ local function UpdateESP(player)
         local boneIndex = 0
         local function nextBoneColor()
             boneIndex = boneIndex + 1
+            if Settings.SkeletonStyle == "Prismatic" then
+                return Color3.fromHSV((boneIndex / 17) % 1, 0.85, 1)
+            elseif Settings.SkeletonStyle == "GalaxyFlow" then
+                return PaletteColor(boneIndex / 17 + (Settings.AnimationEnabled and tick() * 0.15 or 0))
+            elseif Settings.SkeletonStyle == "HealthFade" then
+                return HealthColor(healthPctNow)
+            end
             return GetPlayerColor(player, "Skeleton", boneIndex / 17, healthPctNow, distanceNow)
         end
 
@@ -2073,6 +2106,9 @@ local function UpdateESP(player)
             line.Color = nextBoneColor()
             line.Thickness = Settings.SkeletonThickness * (Settings.SkeletonStyle == "Capsules" and 2.2 or 1)
             line.Transparency = Settings.SkeletonTransparency * distAlpha * (Settings.SkeletonStyle == "GhostSkeleton" and 0.35 or 1)
+            if Settings.SkeletonStyle == "HealthFade" then
+                line.Transparency = line.Transparency * math.max(healthPctNow, 0.15)
+            end
             line.Visible = true
         end
         
@@ -2106,7 +2142,7 @@ local function UpdateESP(player)
 
                 -- Dawnlight skeleton variants.
                 if Settings.SkeletonStyle == "Minimal" then
-                    local terminals = {"LeftHand","RightHand","LeftFoot","RightFoot","Neck","LowerSpine"}
+                    local terminals = {"LeftLowerArm","RightLowerArm","LeftLowerLeg","RightLowerLeg"}
                     for _, name in ipairs(terminals) do
                         if skeleton[name] then skeleton[name].Visible = false end
                     end
@@ -2132,7 +2168,7 @@ local function UpdateESP(player)
                             if vis and sp.Z > 0 then
                                 dot.Position = Vector2.new(sp.X, sp.Y)
                                 local r = 3
-                                if Settings.AnimationEnabled and i == 1 then
+                                if Settings.AnimationEnabled and (i == 1 or Settings.SkeletonStyle == "PulseNodes") then
                                     r = 3 + PulseWave() * 2
                                 end
                                 dot.Radius = r
@@ -2161,6 +2197,7 @@ end
 local function DisableESP()
     for _, player in ipairs(Players:GetPlayers()) do
         HidePlayerESP(player) -- hides every pooled Dawnlight drawing + skeleton + highlight
+        RestorePlayerMaterials(player)
     end
 end
 
@@ -2456,7 +2493,7 @@ end
 
 local function UpdateObjectESP()
     local maxDist = Settings.ObjectMaxDistance or 1200
-    if not Settings.ObjectESPEnabled then
+    if not Settings.Enabled or not Settings.ObjectESPEnabled then
         for _, pool in pairs(ObjectDrawings) do hideObjPool(pool) end
         return
     end
@@ -2875,7 +2912,7 @@ end
 
 local BOX_STYLES = {"Corner", "Full", "ThreeD", "Wireframe", "Diamond", "Octagon", "Circle", "Halo", "Sigil", "Galaxy", "Cross", "Aura"}
 local TRACER_STYLES = {"Line", "Curved", "Dashed", "Dotted", "Wave", "Lightning", "Spiral", "Orbit", "Comet", "Beam"}
-local HEALTH_STYLES = {"Bar", "Text", "Both", "PlateBar", "RingArc", "TopSegmented", "LeftSegmented"}
+local HEALTH_STYLES = {"Bar", "Text", "Both", "PlateBar", "RingArc", "TopSegmented", "LeftSegmented", "Pips", "HaloMeter", "CriticalBadge"}
 local HEALTH_SIDES = {"Left", "Right", "Top", "Bottom"}
 local NAME_STYLES = {"Classic", "Bracketed", "Icon", "Underlined", "Plate", "Ribbon", "Mono", "Minimal", "Tag", "RBXID"}
 local SKELETON_STYLES = {"Full", "Minimal", "Nodes", "DotsOnly", "Capsules", "Prismatic", "HealthFade", "GalaxyFlow", "PulseNodes", "GhostSkeleton"}
@@ -2974,27 +3011,40 @@ DawnlightESP.Presets = ESP_PRESETS
 DawnlightESP.ObjectKindColors = ObjectKindColors
 
 local _running = false
+local _generation = 0
+local _destroyed = false
 local _lastUpdate = 0
 local _renderConn, _addedConn, _removingConn
 
 function DawnlightESP:IsRunning() return _running end
 
 function DawnlightESP:Start()
+    assert(not _destroyed, "Destroyed ESP cannot restart; load a new instance")
     if _running then return self end
     _running = true
-    Settings.Enabled = true
+    _generation = _generation + 1
+    local generation = _generation
+    -- Deliberately NOT forcing Settings.Enabled: nothing draws until the
+    -- user toggles ESP on (quiet-by-default).
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer then CreateESP(player) end
     end
     task.spawn(function()
-        while _running do
+        while _running and generation == _generation do
             Colors.Rainbow = Color3.fromHSV(tick() * Settings.RainbowSpeed % 1, 1, 1)
             task.wait(0.1)
         end
     end)
     _renderConn = RunService.RenderStepped:Connect(function()
+        Camera = workspace.CurrentCamera
+        if not Camera then return end
         if not Settings.Enabled then
             DisableESP()
+            for _, pool in pairs(ObjectDrawings) do hideObjPool(pool) end
+            if StepPool then for _, step in ipairs(StepPool) do step.Obj.Visible = false end end
+            for _, pin in pairs(MapPins) do
+                if pin.Pool then hideObjPool(pin.Pool) end
+            end
             UpdateRadar()
             UpdateReticle()
             return
@@ -3004,7 +3054,15 @@ function DawnlightESP:Start()
             for _, player in ipairs(Players:GetPlayers()) do
                 if player ~= LocalPlayer then
                     if not Drawings.ESP[player] then CreateESP(player) end
-                    UpdateESP(player)
+                    local ok, err = pcall(function() UpdateESP(player) end)
+                    if not ok then
+                        HidePlayerESP(player)
+                        local message = tostring(err)
+                        if self.LastError ~= message then
+                            self.LastError = message
+                            warn("[Dawnlight ESP] " .. message)
+                        end
+                    end
                 end
             end
             UpdateObjectESP()
@@ -3028,6 +3086,7 @@ end
 
 function DawnlightESP:Stop()
     _running = false
+    _generation = _generation + 1
     if _renderConn then _renderConn:Disconnect() _renderConn = nil end
     if _addedConn then _addedConn:Disconnect() _addedConn = nil end
     if _removingConn then _removingConn:Disconnect() _removingConn = nil end
@@ -3039,6 +3098,28 @@ function DawnlightESP:Stop()
     HideRadar()
     Settings.Enabled = false
     return self
+end
+
+function DawnlightESP:Destroy()
+    if _destroyed then return end
+    self:Stop()
+    _destroyed = true
+    local function removePool(pool)
+        if not pool then return end
+        if pool.Remove then
+            pcall(function() pool:Remove() end)
+        else
+            for _, item in pairs(pool) do removePool(item) end
+        end
+    end
+    removePool(Reticle)
+    removePool(RadarDrawings)
+    if StepPool then
+        for _, step in ipairs(StepPool) do step.Obj:Remove() end
+    end
+    StepPool = nil
+    RadarDrawings = nil
+    self.Hooks = {}
 end
 
 return DawnlightESP

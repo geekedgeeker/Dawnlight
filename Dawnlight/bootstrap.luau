@@ -1,7 +1,7 @@
 --[[
   DAWNLIGHT BOOTSTRAP — paste this single line into your Project REAL
   executor (or any Drawing/ImGui-capable executor) to load the hub from
-  GitHub. No local folder needed. RightCtrl toggles the menu.
+  GitHub. No local folder needed. Insert toggles the menu.
   Repo: https://github.com/geekedgeeker/Dawnlight
 ]]
 

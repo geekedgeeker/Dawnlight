@@ -101,7 +101,14 @@ function RobRush:ScanLoot()
     local inspected = 0
     local MAX_INSPECT = 6000
     local registered = {}
-    for inst in pairs(self._targets) do registered[inst] = true end
+    for inst, kind in pairs(self._targets) do
+        if inst.Parent == nil or not kindEnabled(ui, kind) then
+            ctx.ESP:RemoveObjectTarget(inst)
+            self._targets[inst] = nil
+        else
+            registered[inst] = true
+        end
+    end
 
     local ok, descendants = pcall(function() return workspace:GetDescendants() end)
     if not ok or not descendants then return 0 end
@@ -386,39 +393,55 @@ local function setFly(enabled, speed)
 end
 
 local NoclipConn = nil
+local NoclipOriginals = setmetatable({}, {__mode = "k"})
 local function setNoclip(enabled)
     if enabled and not NoclipConn then
         NoclipConn = RunService.Stepped:Connect(function()
             local char = LocalPlayer.Character
             if char then
                 for _, part in ipairs(char:GetDescendants()) do
-                    if part:IsA("BasePart") then part.CanCollide = false end
+                    if part:IsA("BasePart") then
+                        if NoclipOriginals[part] == nil then NoclipOriginals[part] = part.CanCollide end
+                        part.CanCollide = false
+                    end
                 end
             end
         end)
     elseif not enabled and NoclipConn then
         NoclipConn:Disconnect()
         NoclipConn = nil
-        local char = LocalPlayer.Character
-        if char then
-            for _, part in ipairs(char:GetDescendants()) do
-                if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-                    part.CanCollide = true
-                end
-            end
+        for part, original in pairs(NoclipOriginals) do
+            pcall(function() part.CanCollide = original end)
+            NoclipOriginals[part] = nil
         end
     end
 end
 
+local MovementOriginal = setmetatable({}, {__mode = "k"})
 local function applyMovement(ui)
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not hum then return end
     local speedOn = ui.Values["RobRush.Speed.Enabled"] == true
-    hum.WalkSpeed = speedOn and (tonumber(ui.Values["RobRush.Speed"]) or 16) or 16
     local jumpOn = ui.Values["RobRush.Jump.Enabled"] == true
+    local original = MovementOriginal[hum]
+    if not original and not speedOn and not jumpOn then return end
+    if not original then original = {} MovementOriginal[hum] = original end
+    if speedOn then
+        if original.Speed == nil then original.Speed = hum.WalkSpeed end
+        hum.WalkSpeed = tonumber(ui.Values["RobRush.Speed"]) or original.Speed
+    elseif original.Speed ~= nil then
+        hum.WalkSpeed = original.Speed
+        original.Speed = nil
+    end
     pcall(function()
-        hum.JumpPower = jumpOn and (tonumber(ui.Values["RobRush.Jump"]) or 50) or 50
+        if jumpOn then
+            if original.Jump == nil then original.Jump = hum.JumpPower end
+            hum.JumpPower = tonumber(ui.Values["RobRush.Jump"]) or original.Jump
+        elseif original.Jump ~= nil then
+            hum.JumpPower = original.Jump
+            original.Jump = nil
+        end
     end)
 end
 
@@ -993,8 +1016,9 @@ local function hookShotTools()
     if not char then return end
     for _, tool in ipairs(char:GetChildren()) do
         if tool:IsA("Tool") and tool.Activated and not ShotHooked[tool] then
-            ShotHooked[tool] = true
-            tool.Activated:Connect(function()
+            ShotHooked[tool] = tool.Activated:Connect(function()
+                local ui = RobRush._ctx and RobRush._ctx.UI
+                if not ui or ui._destroyed or not ui:Get("RobRush.ShotTracers") then return end
                 local cam = workspace.CurrentCamera
                 if not cam then return end
                 local origin = cam.CFrame.Position
@@ -1190,7 +1214,9 @@ function RobRush:Init(ctx)
     aimSec:AddToggle("RobRush.Aim.WallCheck", "Wall Check (raycast)", false)
     aimSec:AddToggle("RobRush.Aim.ShowFOV", "Show FOV Circle", true)
     aimSec:AddToggle("RobRush.ShotTracers", "Shot Tracers (local fire)", false)
-    aimSec:AddToggle("RobRush.SilentAim", "Silent Aim (Hit spoof + snap)", false, function(v)
+    aimSec:AddToggle("RobRush.SilentAim", "Experimental Hit spoof + camera snap", false, function(v)
+        if v then installSilentHook() end
+        if not v then SilentState.Part = nil SilentState.PredPos = nil end
         if ui.Notify then ui:Notify("ROB RUSH", "Silent Aim " .. (v and "ON (hook: " .. tostring(SilentState.Hooked) .. ")" or "OFF")) end
     end)
     aimSec:AddBind("RobRush.Silent.Key", "Silent Key (hold)", Enum.UserInputType.MouseButton2)
@@ -1255,11 +1281,13 @@ function RobRush:Init(ctx)
             end
         end
     end)
-    tpSec:AddButton("Teleport to Nearest Player", function() ui:Set("RobRush.TP.Player", "Nearest Player") end)
+    tpSec:AddButton("Teleport to Nearest Player", function()
+        ui._specByKey["RobRush.TP.Player"].Callback("Nearest Player")
+    end)
 
     -- Visuals tab (ESP lib surface) -------------------------------------------
     local visSec = ui:Tab("Visuals"):Section("Player ESP")
-    visSec:AddToggle("ESP.Enabled", "Enable ESP", true, function(v) if esp then esp.Settings.Enabled = v end end)
+    visSec:AddToggle("ESP.Enabled", "Enable ESP", false, function(v) if esp then esp.Settings.Enabled = v end end)
     visSec:AddToggle("ESP.TeamCheck", "Team Check", false, function(v) if esp then esp.Settings.TeamCheck = v end end)
     visSec:AddToggle("ESP.ShowTeam", "Show Team", false, function(v) if esp then esp.Settings.ShowTeam = v end end)
     visSec:AddDropdown("ESP.BoxStyle", "Box Style", variants.Box or {}, "Corner", function(v) if esp then esp.Settings.BoxStyle = v end end)
@@ -1324,7 +1352,9 @@ function RobRush:Init(ctx)
 
     -- Loot & World tab ---------------------------------------------------------
     local lootSec = ui:Tab("Loot & World"):Section("Loot ESP")
-    lootSec:AddToggle("RobRush.LootESP", "Loot ESP Enabled", true)
+    lootSec:AddToggle("RobRush.LootESP", "Loot ESP Enabled", false, function(value)
+        if esp then esp.Settings.ObjectESPEnabled = value end
+    end)
     lootSec:AddToggle("RobRush.ESP.Loot", "Jewelry / Loot", true)
     lootSec:AddToggle("RobRush.ESP.Safe", "Safes & Vaults", true)
     lootSec:AddToggle("RobRush.ESP.Store", "Stores", true)
@@ -1334,8 +1364,8 @@ function RobRush:Init(ctx)
     lootSec:AddSlider("RobRush.AutoLoot.Radius", "Auto-Loot Radius", 5, 120, 25)
     lootSec:AddToggle("RobRush.GPS", "Loot GPS (nearest target)", false)
     lootSec:AddDropdown("RobRush.GPS.Category", "GPS Category", {"Any", "Loot", "Safe", "Store", "Vehicle", "Police"}, "Any")
-    lootSec:AddToggle("RobRush.BagHUD", "Bag HUD", true)
-    lootSec:AddToggle("RobRush.MapPins", "Map Pins (Home/Safe/Store)", true)
+    lootSec:AddToggle("RobRush.BagHUD", "Bag HUD", false)
+    lootSec:AddToggle("RobRush.MapPins", "Map Pins (Home/Safe/Store)", false)
     lootSec:AddButton("Rescan Loot Now", function()
         local n = self:ScanLoot()
         if ui.Notify then ui:Notify("ROB RUSH", "Loot scan: +" .. n .. " new targets") end
@@ -1400,9 +1430,10 @@ function RobRush:Init(ctx)
     miscSec:AddToggle("RobRush.AntiAFK", "Anti-AFK", false, function(v)
         if core and core.SetAntiAFK then core:SetAntiAFK(v) end
     end)
-    miscSec:AddToggle("RobRush.PlayerList", "Player List Panel", true, function(v) ui:SetPlayerListVisible(v) end)
-    miscSec:AddToggle("RobRush.ServerInfo", "Server Info Panel", true, function(v) ui:SetServerInfoVisible(v) end)
-    miscSec:AddToggle("RobRush.Preview", "Visuals Preview", true, function(v) ui:SetPreviewVisible(v) end)
+    miscSec:AddToggle("RobRush.PlayerList", "Player List Panel", false, function(v) ui:SetPlayerListVisible(v) end)
+    miscSec:AddToggle("RobRush.ServerInfo", "Server Info Panel", false, function(v) ui:SetServerInfoVisible(v) end)
+    miscSec:AddToggle("RobRush.Preview", "ESP Settings Panel", false, function(v) ui:SetPreviewVisible(v) end)
+    miscSec:AddToggle("RobRush.DiscoveryAlerts", "Nearby safe discovery notifications", false)
     miscSec:AddButton("Server Hop", function()
         if core and core.ServerHop then core:ServerHop(ctx.ReloadSource) end
     end)
@@ -1470,12 +1501,15 @@ function RobRush:Init(ctx)
         local lastScan, lastAutoRob, lastSlow = 0, 0, 0
         local wasBagFull = false
         local instantWas = false
-        while true do
+        while not ui._destroyed do
             task.wait(0.1)
+            if ui._destroyed then break end
             applyMovement(ui)
             if tick() - lastScan > (tonumber(ui.Values["RobRush.Scan.Interval"]) or 2) then
                 lastScan = tick()
-                if ui.Values["RobRush.LootESP"] == true then
+                if ui.Values["RobRush.LootESP"] == true or ui.Values["RobRush.GPS"] == true
+                    or ui.Values["RobRush.AutoRob"] == true or ui.Values["RobRush.AutoLoot"] == true
+                    or ui.Values["RobRush.MapPins"] == true then
                     self:ScanLoot()
                 end
             end
@@ -1504,7 +1538,7 @@ function RobRush:Init(ctx)
                 applyCosmetics(ui)
                 applySky(ui)
                 updatePoliceAlert(ui)
-                hookShotTools()
+                if ui.Values["RobRush.ShotTracers"] == true then hookShotTools() end
                 refreshSilentTarget(ui)
                 if esp and esp.AddMapPin then
                     if ui.Values["RobRush.MapPins"] == true then
@@ -1535,7 +1569,11 @@ function RobRush:Init(ctx)
             end
         end
     end)
-    RunService.RenderStepped:Connect(function()
+    self._renderConnection = RunService.RenderStepped:Connect(function()
+        if ui._destroyed then
+            self._renderConnection:Disconnect()
+            return
+        end
         updateBagHud(ui)
         updateGps(ui)
         updateAutoLoot(ui)
@@ -1545,10 +1583,9 @@ function RobRush:Init(ctx)
         applyCarFeatures(ui)
         updateShotTracers(ui)
     end)
-    installSilentHook()
     if esp and esp.AddHook then
         esp:AddHook("ObjectAdded", function(inst, kind)
-            if kind == "Safe" then
+            if kind == "Safe" and ui:Get("RobRush.DiscoveryAlerts") then
                 local pos = targetPosOf(inst)
                 local root = getRoot(LocalPlayer.Character)
                 if pos and root and (pos - root.Position).Magnitude < 200 and ui.Notify then
@@ -1560,6 +1597,35 @@ function RobRush:Init(ctx)
     self:ScanLoot()
     if ui.Notify then ui:Notify("ROB RUSH", "Dawnlight module loaded — good hunting.") end
     return self
+end
+
+function RobRush:Destroy()
+    local ui = self._ctx and self._ctx.UI
+    if not ui then return end
+    for key, spec in pairs(ui._specByKey) do
+        if key:match("^RobRush%.") and spec.Kind == "Toggle" then
+            ui:Set(key, false)
+        end
+    end
+    setFly(false)
+    setNoclip(false)
+    setInstantPrompts(false)
+    applyMovement(ui)
+    applyMaterialChams(ui)
+    applyHitboxExpander(ui)
+    applyCosmetics(ui)
+    applySky(ui)
+    applyCarFeatures(ui)
+    SilentState.Part = nil
+    SilentState.PredPos = nil
+    if self._renderConnection then self._renderConnection:Disconnect() end
+    for tool, connection in pairs(ShotHooked) do
+        connection:Disconnect()
+        ShotHooked[tool] = nil
+    end
+    for _, object in ipairs(BagLines or {}) do object:Remove() end
+    for _, object in pairs({GpsLine, GpsText, AlertText, FovCircle}) do object:Remove() end
+    for _, slot in ipairs(ShotTracers) do slot.Line:Remove() end
 end
 
 return RobRush

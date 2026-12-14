@@ -26,14 +26,22 @@
 ]]
 
 local Assets = {
-    Categories = {"Skyboxes", "Emotes", "Animations", "Models", "Skins", "World", "Audio", "Decals"},
+    Categories = {"Images", "Skyboxes", "Emotes", "Animations", "Models", "Skins", "World", "Audio", "Decals"},
     _entries = {},
-    _byCategory = {}
+    _byCategory = {},
+    _byIdentity = {},
+    _validation = {},
+    _owned = {},
 }
 
 local function indexEntry(self, entry)
-    if type(entry) ~= "table" or not entry.Name then return false end
+    if type(entry) ~= "table" or type(entry.Name) ~= "string" or entry.Name == "" then return false end
+    if not entry.Id and not entry.Faces and not entry.RbxId then return false end
+    if entry.Id == "rbxassetid://0" or entry.RbxId == 0 then return false end
     entry.Category = entry.Category or "World"
+    local identity = entry.Category .. "/" .. entry.Name
+    if self._byIdentity[identity] then return false end
+    self._byIdentity[identity] = entry
     entry.Tags = entry.Tags or {}
     table.insert(self._entries, entry)
     self._byCategory[entry.Category] = self._byCategory[entry.Category] or {}
@@ -158,24 +166,86 @@ end
 function Assets:ApplyEmote(entry, humanoid)
     local id = entry and (entry.Id or (entry.RbxId and ("rbxassetid://" .. entry.RbxId)))
     if not id then return nil end
-    local char = humanoid and humanoid.Parent
-    local animator = char and char:FindFirstChildOfClass("Animator")
+    local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
     if not animator then return nil end
     local anim = Instance.new("Animation")
     anim.AnimationId = id
     local ok, track = pcall(function() return animator:LoadAnimation(anim) end)
+    anim:Destroy()
     if ok and track then
-        pcall(function() track:Play() end)
+        local played = pcall(function() track:Play() end)
+        if not played then track:Destroy() return nil end
+        table.insert(self._owned, track)
         return track
     end
     return nil
 end
 
--- Sample seed entries (shape reference; replace/extend via JSON bulk import).
-Assets:RegisterMany({
-    { Name = "Sample Sunset Skybox", Category = "Skyboxes", Tags = { "sample", "sunset" },
-      Faces = { Bk = "rbxassetid://0", Ft = "rbxassetid://0", Lf = "rbxassetid://0", Rt = "rbxassetid://0", Tp = "rbxassetid://0", Dn = "rbxassetid://0" } },
-    { Name = "Sample Wave Emote", Category = "Emotes", Tags = { "sample", "wave" }, Id = "rbxassetid://0", RbxId = 0 }
-})
+function Assets:ValidationStatus(entry)
+    return self._validation[entry] or {State = "unverified", Detail = "Not loaded in this client"}
+end
+
+function Assets:Validate(entry)
+    if type(entry) ~= "table" then return false, "invalid asset" end
+    local ids = {}
+    if entry.Faces then
+        for _, face in ipairs({"Bk", "Ft", "Lf", "Rt", "Tp", "Dn"}) do
+            if not entry.Faces[face] then return false, "missing skybox face " .. face end
+            table.insert(ids, entry.Faces[face])
+        end
+    else
+        table.insert(ids, entry.Id or ("rbxassetid://" .. tostring(entry.RbxId)))
+    end
+    local count, failure = 0, nil
+    self._validation[entry] = {State = "loading", Detail = "ContentProvider"}
+    local ok, err = pcall(function()
+        game:GetService("ContentProvider"):PreloadAsync(ids, function(id, status)
+            if status == Enum.AssetFetchStatus.Success then
+                count = count + 1
+            else
+                failure = tostring(id) .. ": " .. tostring(status)
+            end
+        end)
+    end)
+    local passed = ok and not failure and count >= #ids
+    self._validation[entry] = {
+        State = passed and "loaded" or "failed",
+        Detail = passed and "ContentProvider reported success" or tostring(failure or err or "No success callback"),
+        CheckedAt = os.time(),
+    }
+    return passed, self._validation[entry].Detail
+end
+
+function Assets:ValidateAll(progress, cancelled)
+    local passed, failed = 0, 0
+    for index, entry in ipairs(self._entries) do
+        if cancelled and cancelled() then return passed, failed, "cancelled" end
+        local ok = self:Validate(entry)
+        if ok then passed = passed + 1 else failed = failed + 1 end
+        if progress then progress(index, #self._entries, entry, ok) end
+        task.wait()
+    end
+    return passed, failed, "complete"
+end
+
+function Assets:CreateImage(entry, parent)
+    if not entry or entry.Category ~= "Images" then return nil, "Select an image" end
+    local ok, err = self:Validate(entry)
+    if not ok then return nil, err end
+    local image = Instance.new("ImageLabel")
+    image.Name = "DawnlightAssetPreview"
+    image.BackgroundTransparency = 1
+    image.Image = entry.Id
+    image.ScaleType = Enum.ScaleType.Fit
+    image.Size = UDim2.fromOffset(192, 192)
+    image.Parent = parent
+    table.insert(self._owned, image)
+    return image
+end
+
+function Assets:Destroy()
+    for _, object in ipairs(self._owned) do pcall(function() object:Destroy() end) end
+    self._owned = {}
+end
 
 return Assets

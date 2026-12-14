@@ -55,17 +55,20 @@ local DawnlightUI = loadLib(BASE .. "/src/DawnlightUI.luau")
 local ESP = loadLib(BASE .. "/src/DawnlightESP.luau")
 local Plugins = loadLib(BASE .. "/src/DawnlightPlugins.luau")
 local Assets = loadLib(BASE .. "/src/DawnlightAssets.luau")
+local AssetCatalog = loadLib(BASE .. "/src/DawnlightAssetCatalog.luau")
+if Assets and AssetCatalog then Assets:RegisterMany(AssetCatalog) end
 local RobRush = loadLib(BASE .. "/games/RobRush.luau")
 
-if not (Core and DawnlightUI and ESP) then
+if not (Core and DawnlightUI) then
     warn("[Dawnlight] core libs failed to load — check the Dawnlight/ folder is in your REAL workspace root.")
     return nil
 end
 
 local ui = DawnlightUI.new({
-    Title = "DAWNLIGHT",
+    Title = "DAWNLIGHT BETA",
     Core = Core,
-    MenuKey = Enum.KeyCode.RightControl
+    LoadLibrary = function(path) return loadLib(BASE .. "/" .. path) end,
+    MenuKey = Enum.KeyCode.Insert
 })
 ui:SetESP(ESP)
 
@@ -77,22 +80,36 @@ local ctx = {
     Assets = Assets,
     ReloadSource = 'local f = nil pcall(function() f = loadfile("Dawnlight/hub.luau") end) if f then f() else loadstring(game:HttpGet("https://raw.githubusercontent.com/geekedgeeker/Dawnlight/main/Dawnlight/hub.luau"))() end'
 }
+function ctx:Destroy()
+    if self.Destroyed then return end
+    self.Destroyed = true
+    local cleanup = {
+        function() if RobRush and RobRush.Destroy then RobRush:Destroy() end end,
+        function() if Plugins then Plugins:Destroy() end end,
+        function() if Assets then Assets:Destroy() end end,
+        function() if ESP then ESP:Destroy() end end,
+        function() Core:SetAntiAFK(false) end,
+        function() ui:Destroy() end,
+    }
+    for _, callback in ipairs(cleanup) do
+        local ok, err = pcall(callback)
+        if not ok then warn("[Dawnlight cleanup] " .. tostring(err)) end
+    end
+end
 
 -- Theme picker lives on its own tab (hub-level, not per-game).
 local themeSec = ui:Tab("Dawnlight"):Section("Theme")
 themeSec:AddDropdown("UI.Theme", "Theme", Core:ThemeNames(), "Dawn", function(v)
     ui:SetTheme(v)
 end)
-themeSec:AddToggle("UI.Watermark", "Horizon Watermark", true, function(v) ui:SetWatermarkVisible(v) end)
+themeSec:AddToggle("UI.Watermark", "Dawnlight watermark", false, function(v) ui:SetWatermarkVisible(v) end)
+themeSec:AddToggle("UI.JoinAlerts", "Player join notifications", false)
 themeSec:AddDropdown("UI.Backend", "Menu Style (Backend)", {"Standard", "Drop", "ImGui"}, "Standard", function(v)
     ui:SetBackend(v)
 end)
-themeSec:AddDropdown("UI.BackgroundFX", "Background FX", {"None", "Rain", "Snow", "Fireflies", "Galaxy", "Matrix", "Lava", "Water"}, "None", function(v)
-    ui:SetBackgroundFX(v)
-end)
-themeSec:AddText("RightCtrl toggles the hub window.")
-themeSec:AddInput("UI.Search", "Search Controls (Drop/ImGui)", "", function(v)
-    ui.SearchQuery = v
+themeSec:AddText("Insert toggles the hub window.")
+themeSec:AddInput("UI.Search", "Search controls (Enter to apply)", "", function(v)
+    ui:SetSearchQuery(v)
 end)
 themeSec:AddToggle("UI.ReduceMotion", "Reduce Motion", false, function(v)
     ui:SetMotionEnabled(not v)
@@ -100,7 +117,7 @@ end)
 themeSec:AddToggle("UI.ShowBinds", "Show Keybind List", false, function(v)
     ui:SetShowBinds(v)
 end)
-themeSec:AddToggle("UI.Splash", "Boot Splash", true, function(v)
+themeSec:AddToggle("UI.Splash", "Show Beta greeting", false, function(v)
     ui:SetSplashEnabled(v)
 end)
 
@@ -122,24 +139,37 @@ end
 
 -- First supported game.
 if RobRush and RobRush.Init then
-    RobRush:Init(ctx)
+    local ok, err = pcall(function() RobRush:Init(ctx) end)
+    if not ok then ui:_error("Rob Rush initialization", err) end
 end
+if ESP then ui:AddESPStudio(ESP) end
+if Assets then ctx.AssetBrowser = ui:AddAssetBrowser(Assets) end
 
 local betaSec = ui:Tab("Dawnlight"):Section("Beta")
-betaSec:AddText("Dawnlight Beta v0.3.0 — UI + ESP + Plugins + Assets")
-betaSec:AddText("Rob Rush live. More games on the roadmap (FEATURES.md).")
+betaSec:AddText("Dawnlight Beta v0.4.0 — UI + ESP + Plugins + Assets")
+betaSec:AddText("Rob Rush integration is experimental; live verification pending.")
 betaSec:AddButton("Print Feature Report", function()
     local ok, report = pcall(function() return Core:FeatureReport() end)
     if ok and report then Core:ConsolePrint(report) end
     ui:Notify("DAWNLIGHT BETA", Core:FeatureCount() .. " features registered")
 end)
+betaSec:AddButton("Unload Dawnlight", function() ctx:Destroy() end)
 
-ESP:AddHook("PlayerAdded", function(player)
-    ui:Notify("DAWNLIGHT", "Player joined: " .. tostring(player.Name))
-end)
+if ESP then ESP:AddHook("PlayerAdded", function(player)
+    if ui:Get("UI.JoinAlerts") then
+        ui:Notify("DAWNLIGHT", "Player joined: " .. tostring(player.Name))
+    end
+end) end
 
-ESP:Start()
-ui:Build()
+if ESP then
+    local ok, err = pcall(function() ESP:Start() end)
+    if not ok then ui:_error("ESP startup", err) end
+end
+ui:AddWorkspaceControls()
+local built, buildError = ui:Build()
+if not built then
+    error("[Dawnlight] UI failed to start: " .. tostring(buildError))
+end
 
 local count = Core:FeatureCount()
 ui:Notify("DAWNLIGHT READY", count .. " features loaded — Dawnlight, a light in the darkness.")

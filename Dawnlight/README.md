@@ -1,70 +1,70 @@
-# Dawnlight — Script Hub
+# Dawnlight Beta
 
-**Dawnlight, a light in the darkness.** A multi-game Roblox script hub built
-natively for the **Project REAL** executor: a three-backend UI library, an ESP
-library with ten variants of every ESP type, a plugin system, an asset
-library, and per-game modules. First supported game: **Rob Rush**.
+**A light in the darkness.** Roblox hub targeting Project REAL.
 
-## Quick start (Project REAL)
+## Launch
 
-1. Copy this whole `Dawnlight/` folder into your REAL executor workspace root.
-2. Execute the loader:
+Install the entire `Dawnlight` folder in REAL's workspace, then run:
 
-   ```lua
-   loadfile("Dawnlight/hub.luau")()
-   ```
+```lua
+local dawnlight = loadfile("Dawnlight/hub.luau")()
+```
 
-3. Press **RightCtrl** to toggle the menu. Switch menu style any time:
-   Theme tab → **Menu Style** (`Standard` / `Drop` / `ImGui`).
+**Insert** shows/hides the menu. Features and overlay panels start disabled.
+Enable **Visuals → Enable ESP**, then choose elements in **ESP Studio → Elements**.
 
-Or skip local files entirely: paste the one-line `bootstrap.luau` loader into
-your executor — the hub automatically falls back to raw GitHub
-(`raw.githubusercontent.com/geekedgeeker/Dawnlight/main/...`) for any lib it
-can't find locally. Repo: https://github.com/geekedgeeker/Dawnlight
+The remote loader uses `main/Dawnlight/hub.luau`. It serves the repository's
+published revision; local changes are not available remotely until uploaded.
+The hub prefers local modules, so replace the entire folder when updating.
 
-Server-hop keeps Dawnlight loaded automatically (`queue_on_teleport`).
+## Beta 0.4 rebuild
 
-## The four libs
+- **UI:** a standalone 5,000+ line bundle containing the MIT-licensed Linoria
+  foundation and Dawnlight's rewritten controller, asset browser, and ESP Studio.
+  Real GUI controls, scrolling tabs, two-column sections, resizing, search,
+  persistent widget state, theme recoloring, config validation, and error reporting.
+- **Renderers:** Standard = Linoria; Drop = Linoria with roomier tab spacing;
+  ImGui = REAL's native recovery UI. GUI startup failure attempts native recovery.
+  The old custom Drawing menus and full-screen particles are retired.
+- **ESP:** 87 additional controls expose previously inaccessible renderer settings,
+  including the missing box/tracer/health/name switches. Ten health styles;
+  separate skeleton/health marker pools; repaired skeleton variants; master-off
+  cleanup, material restoration, and explicit destruction.
+- **Assets:** 240 distinct built-in Roblox images, validated against actual client
+  files. Search, pagination, preview, cancelable client loading checks, and reports.
+  These are image assets, not 240 verified skyboxes, models, or emotes.
+- **Core/plugins/game fixes:** typed color/keybind config serialization, bounded
+  config names, failed-plugin rollback, idle movement preservation, noclip restore,
+  optional notifications, independent loot rendering switch, and unload support.
 
-| Lib | File | What it is |
-|---|---|---|
-| **UI Lib** | `src/DawnlightUI.luau` (1,823 lines) | Three switchable backends - Standard (REAL ImGui), Drop (draggable collapsible panels), ImGui (Iris-style sidebar window, immediate-mode). Sharp "Horizon Shards" signature layer: sun-diamond watermark, screen corner brackets, shard notifications, live Visuals Preview, player list, server info, background FX particles, control search, keybind list, Reduce Motion. |
-| **ESP Lib** | `src/DawnlightESP.luau` (3,044 lines) | Drawing ESP with **10 variants of every type** (box/tracer/health/nameplate/skeleton/chams), Galaxy + Wireframe exclusives, RBXID tags, Solar Reticle, Edge Arrows, **Radar**, role ESP, object/model ESP (Full/Corner/Wireframe), flapping **Wings** (Angel/Dragon/Tech/Phoenix), Aura Glow discs, engine-level **Material chams**. |
-| **Plugins Lib** | `src/DawnlightPlugins.luau` | Register mini-scripts that inject their own UI tab sections + lifecycle. Drop `.luau` files in `Plugins/` and they load automatically. |
-| **Asset Lib** | `src/DawnlightAssets.luau` | Searchable registry (skyboxes, emotes, animations, models, skins, world, audio, decals) with bulk JSON import and apply helpers. |
-| **Core** | `src/DawnlightCore.luau` | Themes (10), configs (filesystem+JSON), Discord webhooks, Anti-AFK, server hop/info, player data, and the feature registry that counts everything honestly at load. |
+## Verification status
 
-## Games
+**Live REAL/Roblox appearance and Rob Rush gameplay remain unverified.**
+No client execution bridge was available during this rewrite.
 
-| Game | Status |
-|---|---|
-| Rob Rush | **Live** - full module (`games/RobRush.luau`, 1,565 lines): role ESP, loot/safe/store/vehicle/police ESP, auto-loot, Auto-Rob, bag HUD (RRInv), aimbot + **Silent Aim v2**, material chams, car features, sky/fog, police alerts, custom keywords/colours, Heist/Stealth/Collector presets, event notifications. |
-| Dropzone | Roadmap |
-| Rivals | Roadmap |
-| Voxel Wars | Roadmap |
-| The Survival Games | Roadmap |
-| RoSiege | Roadmap |
-| Ink Game | Roadmap |
-| Adopt Me | Roadmap |
+Checked with the official Luau compiler and targeted controller/ESP mock
+regressions. Controller tests use strict input-service members and exercise
+callbacks, failures, config types, Insert, search, and cleanup. ESP tests assert
+actual mock drawing state; they are not screenshots or gameplay tests.
 
-Roadmap ledger (shipped vs planned toward the 777 target): `FEATURES.md`.
+Asset PNG signatures, chunk CRCs, dimensions, and unique SHA-256 hashes were
+checked on disk. Use **Assets → Validate entire catalog** for the current client's
+`ContentProvider` results. Files can vary between Roblox versions.
 
-## Manuals
+See [audit](docs/AUDIT.md), [UI API](docs/UI-API.md),
+[ESP API](docs/ESP-API.md), [assets/plugins](docs/PLUGINS-ASSETS.md).
 
-- `docs/UI-API.md` — backends, controls, theming, configs, webhooks
-- `docs/ESP-API.md` — the 10× variant matrix, radar, roles, object ESP, hooks
-- `docs/ROBRUSH.md` — Rob Rush v2 feature list, game attributes used, in-game test checklist
-- `docs/PLUGINS-ASSETS.md` — plugin format + asset JSON format
+## Development
 
-## Status & verification
+```powershell
+py tools/build_ui.py
+py tests/run.py C:\path\to\luau.exe
+py tests/run_esp.py
+```
 
-7,273 lines of Luau. The full stack (libs → Rob Rush → ESP start → UI build →
-every ESP variant sweep → loot scan/auto-loot → config round-trip → webhook →
-anti-AFK → server hop → Drop/ImGui backend clicks and window drag) has been
-executed end-to-end in a mock REAL/Roblox harness: **all checks pass**, and
-the runtime feature registry reports **211 registered features** at load
-(the hub prints the exact count via `Core:FeatureReport()`).
+`run_esp.py` requires Python's `lupa` package. Edit `src/ui/Controller.luau`,
+`src/vendor/Linoria.luau`, `src/DawnlightESPControls.luau`, or
+`src/DawnlightAssetBrowser.luau`, then rebuild the generated UI bundle.
 
-Not yet verified in a live client — first launch checklist is in
-`docs/ROBRUSH.md` (mainly: confirm REAL's Drawing Triangle/Quad property
-names and the exact loot instance names in the current Rob Rush build).
+Linoria attribution/license: `src/vendor/Linoria.LICENSE`. Roblox asset files
+are not redistributed; the catalog contains their built-in URIs and metadata.

@@ -6,8 +6,11 @@
 local ESP = loadfile("Dawnlight/src/DawnlightESP.luau")()
 ESP.Settings.BoxStyle = "Galaxy"
 ESP.Settings.Palette = "Galaxy"
+ESP.Settings.Enabled = true
+ESP.Settings.BoxESP = true
 ESP:Start()
 ESP:Stop()
+ESP:Destroy() -- terminal cleanup; load a new module to restart after Destroy
 ```
 
 ## The 10× matrix (plus exclusives)
@@ -16,7 +19,7 @@ ESP:Stop()
 |---|---|
 | **Box** (12) | Corner · Full · ThreeD · **Wireframe** (3D cuboid + face diagonals) · Diamond · Octagon · Circle · Halo · Sigil · **Galaxy** (nebula ring + twinkling starfield) · Cross · Aura |
 | **Tracer** (10) | Line · Curved (bezier) · Dashed · Dotted · Wave · Lightning · **Spiral** · Orbit · **Comet** (fading tail) · Beam (parallel double-line) |
-| **Health** | Styles: Bar · Text · Both · PlateBar · **RingArc** (dotted HP ring around head) · TopSegmented · LeftSegmented — on Sides Left/Right/Top/Bottom; segmented gradient chunks; **Afterglow** ghost bar; low-HP pulse; armor suffix (`RRArmor`) |
+| **Health** (10) | Bar · Text · Both · PlateBar · RingArc · TopSegmented · LeftSegmented · Pips · HaloMeter · CriticalBadge. Bar sides: Left/Right/Top/Bottom. Health markers use a separate pool from skeleton joints. |
 | **Nameplate** (10) | Classic · Bracketed · Icon · Underlined · Plate · Ribbon · Mono · Minimal · Tag · **RBXID** (`Name [rbx UserId]` + tool MeshId) |
 | **Skeleton** (10) | Full · Minimal · Nodes · DotsOnly · Capsules · Prismatic · HealthFade · GalaxyFlow · PulseNodes · GhostSkeleton |
 | **Chams** (10) | Static · Rainbow · Health · DistanceFade · Pulse · Galaxy · Team · Threat · Ghost · SolarPulse (+ AlwaysOnTop/Occluded depth, visibility-aware occluded swap via raycast) |
@@ -55,7 +58,7 @@ ESP.Settings.RoleShowCriminal = true
 ESP.Settings.RoleShowCivilian = true
 ESP.Settings.HideKnocked = true        -- RRState == "Knocked"
 ESP.Settings.ShowArmor = true          -- appends RRArmor to health text
-ESP:GetPlayerRole(player)              -- "Police" | "Criminal" | "Civilian"
+ESP.GetPlayerRole(player)              -- "Police" | "Criminal" | "Civilian"
 ESP.IsKnocked(player)
 ```
 
@@ -66,6 +69,7 @@ heuristics (police/cop/officer, criminal/robber/convict).
 
 ```lua
 ESP:AddObjectTarget(instance, "Loot", "Jewelry Case")   -- kinds: Loot Safe Vehicle Police Store Cash Generic
+ESP.Settings.ObjectESPEnabled = true -- also requires master Enabled
 ESP:RemoveObjectTarget(instance)
 ESP:ClearObjectTargets()
 ESP:ObjectCount()
@@ -86,6 +90,9 @@ ESP:ApplyPreset("Galaxy Void" | "Wireframe Lab" | "Dawn Signature" | "Ghost Reco
 ESP:Set(key, value)     -- chained settings write
 ```
 
-Performance: every Drawing object is pooled per target and created once
-(~115/player with everything on). Enable `LODEnabled`/`LODDistance` to skip
+Performance: drawings are pooled per target. Enable `LODEnabled`/`LODDistance` to skip
 tracers+skeleton at range, and mind the RefreshRate slider on weak hardware.
+
+Master disable hides player and auxiliary drawings and restores material chams.
+Stop disconnects updates; Destroy also releases retained radar/reticle/footstep pools.
+See `AUDIT.md` for mock-test coverage and live-client verification gaps.

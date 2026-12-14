@@ -1,78 +1,60 @@
-# Dawnlight UI Lib — API & Backends
+# Dawnlight UI API — Beta 0.4
 
-`src/DawnlightUI.luau` · New via `DawnlightUI.new({ Title, Core, Backend, MenuKey })`.
-All backends share the same specs/state: switch any time with
-`ui:SetBackend("Standard" | "Drop" | "ImGui")` (the hub exposes this as the
-**Menu Style** dropdown; RightCtrl toggles visibility in every backend).
-
-## Backends
-
-| Backend | Renderer | Character |
-|---|---|---|
-| `Standard` | Project REAL ImGui (`imgui.create`) | Native, append-once. Dropdowns/binds trigger a **state rebuild** so labels/markers stay truthful. |
-| `Drop` | Immediate-mode Drawing engine (DropLib-inspired) | Tab **bar** at top-center; clicking a tab drops a **floating panel** below it. Panels are **draggable by their header**, collapsible via the chevron, scrollable (wheel + scrollbar). Multiple categories as movable panels, like DropLib categories. |
-| `ImGui` | Immediate-mode Drawing engine (Iris-style layout) | Single **draggable window** with title bar, close button, left **sidebar tabs**, scrolling content. Our own Iris-style implementation on REAL Drawing — no loadstring dependency. |
-
-The immediate engine recomputes layout every frame from stored specs, so
-dropdowns open/close live, sliders drag, color panels expand, inputs accept
-typing, and binds capture the next key **or mouse button** — none of which
-REAL's append-once ImGui can do without rebuilds.
-
-## Signature layer (all backends)
-
-Sharp, non-rounded "Horizon Shards" identity drawn with REAL Drawing objects:
-
-- **Watermark**: title + 3-segment horizon bar + rotating sun-diamond with
-  triangle core and orbiting rays, pulsing to the theme accent.
-- **Corner brackets**: L-shards framing all four screen corners.
-- **Notifications**: angular shards sliding in bottom-right (`ui:Notify`).
-- **Visuals Preview**: live panel (top-right) rendering the current ESP box
-  style/health/name sample from the linked ESP Lib (`ui:SetESP(esp)`).
-- **Player list** (right, below preview): ★ local, ● friend, name/HP/distance.
-- **Server info** (top-left): place, players, ping, executor, job id.
-- **Background FX**: Rain, Snow, Fireflies, Galaxy, Matrix, Lava, Water
-  particle fields (`ui:SetBackgroundFX(mode)`).
-
-- **Boot splash** (Beta branding): full-screen shade with rising sun-diamond,
-  DAWNLIGHT wordmark + BETA badge and progress bar (~2.4s, eased), plus a
-  permanent BETA tag beside the watermark title. Toggle: `ui:SetSplashEnabled`.
-- **Tab icons** (PL/VI/LO/WO/MI/CO/PU/DA), hover highlighting on controls,
-  animated Drop panel opening, and a **resizable ImGui window** (corner grip).
-
-Visibility toggles: `ui:SetWatermarkVisible/SetPreviewVisible/
-SetPlayerListVisible/SetServerInfoVisible(bool)`.
-
-## Controls
-
-Add to any tab section; each returns a handle `{Key, Get(), Set(v)}` and
-registers itself in Core's feature registry.
+`src/DawnlightUI.luau` is a standalone generated bundle. Its 5,000+ lines include
+Linoria's licensed source, the Dawnlight controller, asset browser, and ESP Studio.
+Maintain source modules and run `py tools/build_ui.py`; do not edit the bundle.
 
 ```lua
-local sec = ui:Tab("Visuals"):Section("Player ESP")
-sec:AddToggle("ESP.Enabled", "Enable ESP", false, function(v) end)
-sec:AddSlider("ESP.Speed", "WalkSpeed", 16, 250, 16, function(v) end)
-sec:AddSliderInt("Aim.FOV", "FOV Radius", 30, 500, 120, function(v) end)
-sec:AddDropdown("ESP.BoxStyle", "Box Style", {"Corner", "Galaxy"}, "Corner", function(v) end)
-sec:AddColorpicker("ESP.Accent", "Accent", Color3.fromRGB(255, 140, 66), function(c) end)
-sec:AddInput("Webhook.URL", "Discord Webhook URL", "", function(t) end)
-sec:AddBind("Aim.Key", "Aim Key", Enum.UserInputType.MouseButton2, function(key) end)
-sec:AddButton("Server Hop", function() end)
-sec:AddText("Section notes…")
+local UI = loadfile("Dawnlight/src/DawnlightUI.luau")()
+local ui = UI.new({Title = "DAWNLIGHT BETA", Core = core, MenuKey = Enum.KeyCode.Insert})
+local section = ui:Tab("Example"):Section("Controls")
+section:AddToggle("example.enabled", "Enabled", false, function(value) end)
+section:AddSlider("example.amount", "Amount", 0, 10, 2, function(value) end)
+section:AddSliderInt("example.count", "Count", 1, 8, 3, function(value) end)
+section:AddDropdown("example.mode", "Mode", {"A", "B"}, "A", function(value) end)
+section:AddColorpicker("example.color", "Color", Color3.new(1, 0.5, 0), function(value) end)
+section:AddBind("example.key", "Key", Enum.KeyCode.F, function(value) end)
+section:AddInput("example.text", "Text", "", function(value) end)
+section:AddButton("Action", function() end)
+section:AddText("Information")
+assert(ui:Build())
 ```
 
-State access: `ui:Get(key)`, `ui:Set(key, value)` (fires callback + rebuilds
-Standard when needed), `ui.Values[key]` (read-only convention).
+## Renderers
 
-## Themes, configs, webhook
+- `Standard`: native Roblox GUI widgets backed by Linoria.
+- `Drop`: same GUI, with roomier tab spacing; not the former floating panels.
+- `ImGui`: REAL's documented native controls. Also attempted after GUI startup
+  failure. Its styling and overlay support are limited by REAL.
 
-- `ui:SetTheme(name)` — 10 themes (Dawn, Aurora, Solar, Lunar, Ember, Toxic,
-  Candy, Mono, Galaxy, Wireframe). Themes recolor the signature layer and
-  push the matching palette into the linked ESP Lib. REAL's ImGui has no
-  style API, so the Standard window chrome itself is not themeable — the
-  identity layer around it is.
-- `ui:SaveConfig(name)` / `ui:LoadConfig(name)` — JSON files under
-  `Dawnlight/Configs/` via REAL filesystem (`writefile`/`readfile`/`json`),
-  Color3-aware. `ui:AddConfigControls(section)` drops in ready-made
-  Save/Load/List controls.
-- `ui:Webhook(url, title, msg)` — Discord embed via REAL `request()` POST.
-- `ui:Destroy()` — tears down window, connections, and every Drawing object.
+`SetBackend(name)` defers rebuilding until the active callback has returned.
+Construction failure is recorded and warned, never represented by fake widgets.
+`Build()` returns success and optional error; `Show()`, `Hide()`, `Destroy()` manage
+visibility and lifetime. Insert ignores focused text inputs.
+
+## State and callbacks
+
+- `Get(key)`, `Set(key, value)`: Set returns success/error, validates input, and
+  synchronizes the visible widget. Callback failure restores the previous value.
+- `Values`: read directly for game loops; write using Set for widget synchronization.
+- Registration/building never invokes feature callbacks.
+- Handles use `handle:Get()`, `handle:Set(value)`, `handle:SetOptions(values)`,
+  `handle:SetLabel(text)`.
+- Dropdown options may be arrays or functions. Dynamic options refresh each second.
+- Inputs commit on Enter/focus loss. Colors use `typeof`, not Lua `type`.
+
+## Workspace and modules
+
+- `SetTheme(name)`, `SetSearchQuery(query)`, `SetMotionEnabled(bool)`.
+- `AddWorkspaceControls()`: center/reset, search reset, inspection, diagnostics.
+- `AddESPStudio(esp)`: adds controls bound to actual ESP settings.
+- `AddAssetBrowser(assets)`: searchable catalog and opt-in previews/validation.
+- `SetWatermarkVisible`, `SetShowBinds`, `SetPlayerListVisible`,
+  `SetServerInfoVisible`, `SetPreviewVisible`: optional GUI panels.
+  Preview is explicitly an **ESP settings panel**, not a rendering test.
+- `GetDiagnostics()`, `ExportDiagnostics()`, `FindControls(query)`,
+  `ResetControl(key)`, `ResetWindow()`.
+- `SaveConfig(name)`, `LoadConfig(name)`, `AddConfigControls(section)`.
+
+Use `ctx:Destroy()` or **Unload Dawnlight** to tear down the full hub.
+`ui:Destroy()` only tears down the UI controller.

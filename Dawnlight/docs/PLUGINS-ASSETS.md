@@ -34,14 +34,17 @@ minigame helpers), custom ESP presets, webhook event bridges
 
 ## Assets (`src/DawnlightAssets.luau`)
 
-A searchable registry across 8 categories: Skyboxes, Emotes, Animations,
-Models, Skins, World, Audio, Decals.
+A searchable registry with 240 built-in Roblox **Images**. Other supported
+catalog categories are Skyboxes, Emotes, Animations, Models, Skins, World, Audio
+and Decals, but no verified collections in those categories are bundled.
 
 ```lua
 local Assets = loadfile("Dawnlight/src/DawnlightAssets.luau")()
 Assets:LoadFolderFiles()                     -- Dawnlight/Assets/*.json
+Assets:RegisterMany(loadfile("Dawnlight/src/DawnlightAssetCatalog.luau")())
 Assets:Search("sunset", "Skyboxes")          -- name + tag search
-Assets:GetByName("Sample Sunset Skybox", "Skyboxes")
+Assets:ValidationStatus(entry)               -- unverified/loading/loaded/failed
+Assets:Validate(entry)                       -- ContentProvider preload result
 Assets:Count("Emotes") / Assets:Random("World")
 Assets:ApplySkybox(entry)                    -- writes Sky faces on Lighting
 Assets:ApplyEmote(entry, humanoid)           -- loads + plays AnimationTrack
@@ -58,7 +61,11 @@ Bulk catalog format (`Dawnlight/Assets/<Category>.json`, an array):
 ]
 ```
 
-The shipped registry contains structure + apply helpers + clearly-marked
-sample entries; the thousand-entry catalogs are designed to bulk-load from
-JSON files you supply (or generate with SaveInstance dumps), keeping the lib
-itself lean. `Assets:ImportJSON(jsonString, category)` accepts raw JSON too.
+The hub loads the bundled catalog automatically. Its files were validated on
+disk; runtime loading is a separate opt-in check in the Assets tab. The browser
+supports search, pagination, image preview, cancellation, and JSON reports.
+`Assets:ImportJSON(jsonString, category)` accepts additional catalogs.
+
+Plugin lifecycle failures now propagate to the UI. An enable failure invokes
+OnDisable for rollback and leaves Enabled false. Plugins should own and release
+their connections in OnDisable; `Plugins:Destroy()` disables active plugins.

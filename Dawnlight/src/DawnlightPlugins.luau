@@ -61,14 +61,33 @@ function Plugins:SetEnabled(name, enabled)
     local def = self._byName[name]
     if not def then return false end
     if enabled and not def.Enabled then
+        local ok, err = pcall(function()
+            if def.OnEnable then def.OnEnable(def._ctx) end
+        end)
+        if not ok then
+            pcall(function() if def.OnDisable then def.OnDisable(def._ctx) end end)
+            def.LastError = tostring(err)
+            error("Plugin " .. name .. ": " .. tostring(err))
+        end
         def.Enabled = true
-        if def.OnEnable then pcall(function() return def.OnEnable(def._ctx) end) end
         registerFeature(def._ctx, "PluginEnabled: " .. name)
     elseif not enabled and def.Enabled then
+        local ok, err = pcall(function()
+            if def.OnDisable then def.OnDisable(def._ctx) end
+        end)
+        if not ok then error("Plugin " .. name .. ": " .. tostring(err)) end
         def.Enabled = false
-        if def.OnDisable then pcall(function() return def.OnDisable(def._ctx) end) end
     end
     return def.Enabled
+end
+
+function Plugins:Destroy()
+    for _, def in ipairs(self._list) do
+        if def.Enabled then
+            local ok, err = pcall(function() self:SetEnabled(def.Name, false) end)
+            if not ok then warn(err) end
+        end
+    end
 end
 
 function Plugins:Toggle(name)

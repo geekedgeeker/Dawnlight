@@ -20,8 +20,8 @@ crew. Every Dawnlight Rob Rush feature hangs off one of those beats.
   Head/Torso/Closest parts, role filters (Any/Criminals/Police/Civilians),
   wall-check raycast, smoothness, Crosshair/Mouse focus. **Silent Aim v2**:
   gated `Mouse.Hit`/`Target` metamethod spoof + fire-moment camera
-  micro-snap reusing the same targeting (works on classic Mouse.Hit guns
-  and camera-raycast guns; hook installs once, gated by the toggle/key).
+   micro-snap reusing the same targeting. This is experimental and has not
+   been verified against Rob Rush's shot logic; it is not proven silent aim.
   Shot tracers for local fire. **Vehicle**: Car Fast (MaxSpeed+Torque), Car Fly (hold-key,
   camera-relative), Car Noclip (hold-key).
 - **Visuals** — the full ESP Lib surface (every variant dropdown), plus
@@ -60,10 +60,9 @@ crew. Every Dawnlight Rob Rush feature hangs off one of those beats.
 ## In-game test checklist (first launch)
 
 1. `loadfile("Dawnlight/hub.luau")()` in Rob Rush → hub window appears;
-   RightCtrl toggles; Theme tab → Menu Style switches Standard/Drop/ImGui live.
-2. Visuals → enable ESP: confirm box/tracer/health render (REAL Drawing
-   Triangle/Quad property names are the one unverified surface — the sun
-   diamond/triangle core degrades to lines if they differ).
+   Insert toggles; Theme tab → Menu Style switches Standard/Drop/ImGui live.
+2. Visuals → enable ESP, then ESP Studio → enable individual elements.
+   Confirm box/tracer/health rendering. Live compatibility remains unverified.
 3. Loot & World → Rescan: confirm jewelry cases/safes/stores/vehicles are
    tagged. If a build renames instances, extend `LOOT_KEYWORDS` at the top
    of `games/RobRush.luau`.
@@ -73,5 +72,5 @@ crew. Every Dawnlight Rob Rush feature hangs off one of those beats.
 6. Park the test checklist results back into `LOOT_KEYWORDS`/preset defaults
    — that's the v2.1 tuning pass.
 
-All of the above passed in the mock-REAL harness (211 registered features,
-hub end-to-end load verified); live-client confirmation is the one remaining step.
+The old permissive mock suite did not establish that all gameplay features
+worked. See `AUDIT.md` for the narrower current regression evidence and gaps.
